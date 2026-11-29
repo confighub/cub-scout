@@ -3,7 +3,7 @@ kind: Plugin
 metadata:
   name: cub-scout
 spec:
-  version: v3.1.0
+  version: v3.2.0
   homepage: https://github.com/confighub/cub-scout
   shortDescription: "GitOps explorer for agents: read-only evidence from your clusters"
   description: |
@@ -15,27 +15,27 @@ spec:
         matchLabels:
           os: linux
           arch: amd64
-      uri: https://github.com/confighub/cub-scout/releases/download/v3.1.0/cub-scout_3.1.0_linux_amd64.tar.gz
-      sha256: 1ebc12ca10c3c91f43e133a5b616305c875e4247eaa66f94127a5243e63d5b6f
+      uri: https://github.com/confighub/cub-scout/releases/download/v3.2.0/cub-scout_3.2.0_linux_amd64.tar.gz
+      sha256: 2eceb60284570a1d4d7152a83ae6e7025d7fa00b6397e1906dd04313cd31e4b1
       bin: kubectl-cub_scout
     - selector:
         matchLabels:
           os: linux
           arch: arm64
-      uri: https://github.com/confighub/cub-scout/releases/download/v3.1.0/cub-scout_3.1.0_linux_arm64.tar.gz
-      sha256: ee788db58b2c7dd87c0a62502856077726e72101bbc31c647307579c15a474e0
+      uri: https://github.com/confighub/cub-scout/releases/download/v3.2.0/cub-scout_3.2.0_linux_arm64.tar.gz
+      sha256: 0ba0dc28494d72d5d02646b79c97e2dc004dfe895b4e930567876f6c3c334819
       bin: kubectl-cub_scout
     - selector:
         matchLabels:
           os: darwin
           arch: amd64
-      uri: https://github.com/confighub/cub-scout/releases/download/v3.1.0/cub-scout_3.1.0_darwin_amd64.tar.gz
-      sha256: 4b0432418c921a73f07bd16dd68c74fc317c0bc02681c3722b7673ea7a6fef7a
+      uri: https://github.com/confighub/cub-scout/releases/download/v3.2.0/cub-scout_3.2.0_darwin_amd64.tar.gz
+      sha256: 6bff139247e4ef03ae50a570f80602bc4fe587a2f82ab9d04883892bc1c060b8
       bin: kubectl-cub_scout
     - selector:
         matchLabels:
           os: darwin
           arch: arm64
-      uri: https://github.com/confighub/cub-scout/releases/download/v3.1.0/cub-scout_3.1.0_darwin_arm64.tar.gz
-      sha256: 19c2dbcaeb254f5186de9c880459afaf06772648c03e582c3156e041f40c56c4
+      uri: https://github.com/confighub/cub-scout/releases/download/v3.2.0/cub-scout_3.2.0_darwin_arm64.tar.gz
+      sha256: 79d6227b65167dc28d4770233094da10d86161b74aa228bd021ad60f70b70ec9
       bin: kubectl-cub_scout

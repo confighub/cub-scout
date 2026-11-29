@@ -135,14 +135,13 @@ Shipped in `v3.2.0` (`#1034`–`#1041`):
 
 1. **ConfigHub `D6` (`#600` + `G4`):** Confirm with the ConfigHub team
    whether `cub-scout` observed facts should be stored as `observed`-labelled
-   Units, Release Attestations, or both — this unlocks 3.5 connected fleet
-   promotion proof.
-2. **`cub mini` integration:** Confirm the exact pre-write / post-write hook
-   contract between `cub mini` (writes) and `cub scout` (`before-write` /
-   `landed --verify-pod-images` read-only witness).
-3. **3.2 real-cluster controller gate:** Confirm sequencing between the
-   real-cluster Argo Rollouts CI lane (backing the `v3.1.0` Rollouts parity)
-   and real-cluster Modelplane parity.
+   Units, Release Attestations (using the in-toto v1 envelope already emitted by
+   `cub-scout receipt export-attestation`), or both — this unlocks 3.5
+   connected fleet promotion proof.
+2. **Real-cluster Modelplane parity:** Confirm when Modelplane control-plane
+   fixtures are ready to run deterministically in CI so Modelplane landing
+   parity carries the same live-cluster guarantee as Flux, Argo CD, and Argo
+   Rollouts (`v3.2.0`).
 
 ---
 
