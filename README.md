@@ -152,7 +152,7 @@ dependency. If an old cask is installed, run
 `brew uninstall --cask confighub/tap/cub-scout` first.
 
 
-Already using `cub`? Run `cub plugin install confighub/cub-scout@v2.19.0`, then
+Already using `cub`? Run `cub plugin install confighub/cub-scout@v3.2.0`, then
 `cub scout doctor`. [Installation and verified downloads](docs/getting-started/install.md)
 cover macOS, Linux, Windows, and tagged source builds.
 
@@ -238,6 +238,27 @@ Cub-scout helps users answer questions about k8s and GitOps clusters in one plac
 
 The main path starts from a **live cluster**. It works **standalone** with your current kube context, or **connected** to [ConfigHub](https://confighub.com) for governed comparison, history, import, fleet queries, and AI-friendly read-only workflows. Local repo and manifest inputs are available later for adoption, import-preview, and source-file enrichment, but they are not the first mental model.
 
+**v3.2.0 is the latest published release.** Extends the strictly read-only
+agent write loop with a real-cluster Argo Rollouts `v1.8.3` CI proof lane,
+live-cluster bounded `graph blast-radius` (CLI + MCP `graph_blast_radius` +
+`before-write --include-blast-radius`), a drop-in GitHub Actions CI promotion
+gate (`examples/ci-gates/verify-landed/`), an ops-bot consumer contract
+(`examples/bot/consumer-contract.md`), offline multi-cluster
+`cub scout receipt verify-fleet` (with a runnable 4-cluster example in
+`examples/fleet-promotion-proof/`), offline in-toto v1 attestation export
+(`cub scout receipt export-attestation`), and the `cub mini` hook contract —
+building on [v3.1.0](docs/releases/v3.1.0.md) (`before-write`, offline Ed25519
+`receipt sign`/`verify`, offline `trace --recording` + sanitized Pod/PDB
+snapshots, `watch`/`bot` `answer` envelopes, multi-arch GHCR bot kit) and
+[v3.0.0](docs/releases/v3.0.0.md) (`landed --verify-pod-images`, Flux/Argo
+CD/Helm/kro/Crossplane parity, `snapshot`, `--if-unchanged`, 99.78% smaller
+answers in [answer-sizes.md](docs/reference/answer-sizes.md)). See the
+[v3.2.0 release notes](docs/releases/v3.2.0.md) and
+[3.x roadmap](docs/proposals/vision-3.x.md).
+
+<details>
+<summary>Earlier v2.x release highlights (v2.9 – v2.19)</summary>
+
 Resource MCP reads and Application-row joins are v2.9.0 additions. See
 [release notes](docs/releases/v2.9.0.md) for scope and validation. Scoped Resource
 queries use ConfigHub rather than Kubernetes, but
@@ -260,24 +281,6 @@ running-image identity) and cheaper long-running observation (within-cycle read
 coalescing, opt-in watch-backed idle observation, and a new `resource.deleted`
 event), plus local bot images built from verified release archives. See the
 [release notes](docs/releases/v2.11.0.md).
-
-**v3.2.0 is the latest published release.** Extends the strictly read-only
-agent write loop with a real-cluster Argo Rollouts `v1.8.3` CI proof lane,
-live-cluster bounded `graph blast-radius` (CLI + MCP `graph_blast_radius` +
-`before-write --include-blast-radius`), a drop-in GitHub Actions CI promotion
-gate (`examples/ci-gates/verify-landed/`), an ops-bot consumer contract
-(`examples/bot/consumer-contract.md`), offline multi-cluster
-`cub scout receipt verify-fleet` (with a runnable 4-cluster example in
-`examples/fleet-promotion-proof/`), offline in-toto v1 attestation export
-(`cub scout receipt export-attestation`), and the `cub mini` hook contract —
-building on [v3.1.0](docs/releases/v3.1.0.md) (`before-write`, offline Ed25519
-`receipt sign`/`verify`, offline `trace --recording` + sanitized Pod/PDB
-snapshots, `watch`/`bot` `answer` envelopes, multi-arch GHCR bot kit) and
-[v3.0.0](docs/releases/v3.0.0.md) (`landed --verify-pod-images`, Flux/Argo
-CD/Helm/kro/Crossplane parity, `snapshot`, `--if-unchanged`, 99.78% smaller
-answers in [answer-sizes.md](docs/reference/answer-sizes.md)). See the
-[v3.2.0 release notes](docs/releases/v3.2.0.md) and
-[3.x roadmap](docs/proposals/vision-3.x.md).
 
 **v2.19.0** (`release check` under Flux): `release check` under Flux now says
 "not yet" (`WATCH`) when the source is on another revision, as it does for
@@ -382,6 +385,8 @@ verify complete Deployment ownership and replica coverage, with bounded
 credential helpers and API error responses; see the
 [v2.12.1 release notes](docs/releases/v2.12.1.md) and the
 [image verification guide](docs/howto/is-this-image-deployed.md).
+
+</details>
 
 ### Who reaches for cub-scout?
 
