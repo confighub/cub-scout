@@ -24,7 +24,7 @@ read-only stdio MCP tool (`cub-scout mcp serve`).
 ```text
 1. BEFORE WRITE   cub scout before-write  -> owner, revert risk, syncWindows, contention, PDBs (<1 KB)
 2. WRITE          cub / cub mini / git    -> make the change (set --field-manager agent/<tool>/<run>)
-3. AFTER WRITE    cub scout landed        -> revision/digest + running Pod imageIDs (--verify-pod-images)
+3. AFTER WRITE    cub scout landed        -> revision/digest + running Pod imageIDs (--verify-pod-images --image <image@sha256:…>)
 4. SIGN PROOF     cub scout receipt sign  -> offline Ed25519 signed-receipt/v1 artifact for CI/audit
 ```
 
@@ -76,22 +76,41 @@ MCP tool: `before_write` (arguments: `resource: "deploy/api"`, `namespace: "prod
 ## 2. After Writing: `cub scout landed --verify-pod-images`
 
 After pushing a commit, publishing an OCI revision, or updating a ConfigHub
-Unit, verify that the exact anchored revision actually reached running Pods:
+Unit, check that the anchored revision was applied and rolled out, and that
+every running Pod is on the image digest you pinned:
 
 ```bash
 cub scout landed deploy/api -n prod \
   --revision <sha> \
   --verify-pod-images \
+  --image <image@sha256:…> \
   --wait 60s \
   --format json
 ```
 
-Other anchor flags (supply exactly one):
+Anchor flags (supply exactly one):
 
 - `--revision <sha>` — Git commit SHA or controller revision.
 - `--digest sha256:...` — OCI artifact digest.
 - `--unit-revision <rev>` — ConfigHub unit revision.
-- `--image <ref-or-sha256>` — optional explicit expected container image or digest (requires `--verify-pod-images`).
+
+Pod image check (optional):
+
+- `--verify-pod-images` — reads the running Pods that match the workload's
+  selector and compares each container's `status.containerStatuses[].imageID`
+  and `image` with an expected image.
+- `--image <ref-or-sha256>` — the expected image (requires
+  `--verify-pod-images`). Pin it by digest for digest-level proof; a tag is
+  matched by name.
+
+What the Pod check compares against, and what a pass shows:
+
+| You pass | Expected Pod image | A pass shows |
+|---|---|---|
+| `--image <image@sha256:…>` or `--image sha256:…` | That digest | Every running Pod has a container whose `imageID` is on the pinned digest. |
+| `--image <image>:<tag>` | That tag | Running Pods report that tag. Pods on different digests behind the same tag all pass. |
+| `--digest sha256:…` without `--image` | The anchor digest | Every running Pod has a container on the anchor digest. Pass `--image` when the container image digest is not the anchor digest. |
+| `--revision` or `--unit-revision` without `--image` | The workload's own `spec.template` container images | Running Pods match the workload's own template. A matching tag passes, so this does not prove a digest you pinned. |
 
 MCP tool: `landed` (bounded read-only `--wait` is capped at `60s` via MCP and `5m` on CLI; poll interval defaults to `5s`, minimum `2s`).
 
@@ -99,17 +118,20 @@ MCP tool: `landed` (bounded read-only `--wait` is capped at `60s` via MCP and `5
 
 | `answer.state` | Meaning | Next step |
 |---|---|---|
-| `landed` | Controller applied the exact anchor, workload rolled out, and (with `--verify-pod-images`) running Pod `imageID`s match. | Proceed or sign the receipt. |
+| `landed` | Controller applied the exact anchor, workload rolled out, and (with `--verify-pod-images`) every running Pod matched the expected image from the table above. That is digest-level only when the expected image is a digest. | Proceed or sign the receipt. |
 | `converging` | Source is fetching, controller is reconciling, or rollout is still progressing (`convergence.recheckAfterSeconds`). | Re-check after the hinted interval (or let `--wait` finish). |
-| `not-landed` | Broken link (`brokenLink.stage`), wrong settled revision, failed workload, or running Pod `imageID` mismatch. | Inspect `brokenLink` and `answer.reason`; never treat as success. |
+| `not-landed` | Broken link (`brokenLink.stage`), wrong settled revision, failed workload, or a running Pod not on the expected image. | Inspect `brokenLink` and `answer.reason`; never treat as success. |
 | `not-observable` | Missing anchor, unreadable RBAC scope, unreachable cluster, or unsupported controller. | Fix scope/credentials or inspect manually. |
 
 ### Zero false-landed invariant
 
-With `--verify-pod-images`, `cub scout landed` inspects running Pod
-`status.containerStatuses[].imageID` digests directly. If running Pods do not
-match the expected image/digest, `landed` returns `not-landed` **even if the
-GitOps controller reports `Synced` and `Ready`**.
+With `--verify-pod-images` and a pinned `--image <image@sha256:…>`,
+`cub scout landed` reads each running Pod's
+`status.containerStatuses[].imageID` and returns `not-landed` when a Pod is not
+on that digest, **even if the GitOps controller reports `Synced` and `Ready`**.
+Without `--image`, a `--revision` or `--unit-revision` check compares Pods with
+the workload's own template images, so Pods running different digests behind
+the same tag still pass. Pin the digest whenever the result will be signed.
 
 Supported controllers and workloads: **Flux**, **Argo CD**, **Helm v3/v4**,
 **kro**, and **Crossplane** (with honest `not-observable` for Sveltos) across
@@ -129,7 +151,8 @@ cub scout snapshot --format yaml -o snap.yaml
 
 # Evaluate offline with zero Kubernetes API calls
 cub scout before-write deploy/api -n prod --field-path .spec.replicas --recording snap.yaml --format json
-cub scout landed deploy/api -n prod --revision <sha> --verify-pod-images --recording snap.yaml --format json
+cub scout landed deploy/api -n prod --revision <sha> --verify-pod-images \
+  --image <image@sha256:…> --recording snap.yaml --format json
 cub scout trace deploy/api -n prod --recording snap.yaml --format json
 cub scout gitops status --recording snap.yaml --format json
 cub scout doctor --recording snap.yaml --format json
@@ -160,8 +183,9 @@ verify with zero cluster or network access:
 # 1. Generate an Ed25519 key pair locally (PKCS#8 0600 private, PKIX 0644 public)
 cub scout receipt keygen --out-private priv.pem --out-public pub.pem
 
-# 2. Capture and sign the landed proof
-cub scout landed deploy/api -n prod --revision <sha> --verify-pod-images --format json > landed.json
+# 2. Capture and sign the landed proof (pin the image digest the Pods must run)
+cub scout landed deploy/api -n prod --revision <sha> --verify-pod-images \
+  --image <image@sha256:…> --format json > landed.json
 cub scout receipt sign --input landed.json --key priv.pem -o signed.json
 
 # 3. Verify offline in a promotion gate or audit pipeline (exit 0 = valid, non-zero = tampered/wrong key)
@@ -171,7 +195,8 @@ cub scout receipt verify --input signed.json --pubkey pub.pem --format json
 You can also pipe directly via `--input -`:
 
 ```bash
-cub scout landed deploy/api -n prod --revision <sha> --format json \
+cub scout landed deploy/api -n prod --revision <sha> \
+  --verify-pod-images --image <image@sha256:…> --format json \
   | cub scout receipt sign --input - --key priv.pem -o signed.json
 ```
 
@@ -224,7 +249,10 @@ for the full methodology and caveats.
 - Configure the MCP host to launch `cub-scout mcp serve --tools core` over stdio
   (or allow read-only shell calls to `cub scout before-write` and `cub scout landed`).
 - Require `before_write` before any live patch or ConfigHub Unit edit, and
-  `landed` (with `verify_pod_images: true`) before declaring a rollout complete.
+  `landed` (with `verify_pod_images: true` and `image` set to the release's
+  `<image@sha256:…>`) before declaring a rollout complete. Without `image`,
+  Pods are compared with the workload's template images, so a matching tag
+  passes.
 
 ### Ops Bots (`k8sbot`, Pilot)
 - Run `cub-scout bot --watch-backed` (or `cub-scout watch`) to stream
@@ -236,10 +264,13 @@ for the full methodology and caveats.
 
 ### CI Promotion Gates
 ```bash
-# Fail the pipeline unless the exact revision landed on running Pods, then sign the proof
+# Fail the pipeline unless the exact revision landed and every running Pod is on
+# the pinned image digest, then sign the proof.
+# IMAGE is the release image pinned by digest: <image@sha256:…>
 cub scout landed deploy/api -n staging \
   --revision "$GIT_SHA" \
   --verify-pod-images \
+  --image "$IMAGE" \
   --wait 120s \
   --format json > landed.json
 

@@ -41,8 +41,8 @@ environment.
 | `revision` | No* | `""` | Expected Git SHA or controller revision (`--revision`) |
 | `digest` | No* | `""` | Expected OCI digest (`--digest`) |
 | `unit-revision` | No* | `""` | Expected ConfigHub unit revision (`--unit-revision`) |
-| `verify-pod-images` | No | `"false"` | Independently verify running Pod `imageID` digests (`--verify-pod-images`) |
-| `image` | No | `""` | Expected Pod image ref or `sha256:` digest (`--image`) |
+| `verify-pod-images` | No | `"false"` | Check running Pod images (`--verify-pod-images`) against `image` when set, else the `digest` anchor, else the workload's own template images. Digest-level only when that expected image is a digest |
+| `image` | No | `""` | Expected Pod image (`--image`). Pin a digest (`<image@sha256:…>` or `sha256:…`) for digest-level proof: each running Pod must have a container whose `imageID` is on it. A tag is matched by name, and without `image` a `revision` or `unit-revision` check compares Pods with the workload's template images, so a matching tag passes |
 | `wait` | No | `"60s"` | Bounded read-only wait duration (`--wait`, max `5m`) |
 | `poll-interval` | No | `""` | Poll interval for bounded wait (`--poll-interval`) |
 | `kube-context` | No | `""` | Exact kube context (`--kube-context`) |

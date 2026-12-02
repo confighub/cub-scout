@@ -18,17 +18,17 @@ long-lived watch cache or a second fleet database. Instead, fleet promotion
 proof separates **per-cluster observation** from **offline aggregation**:
 
 ```text
-dev        ─► cub scout landed --verify-pod-images ─► receipt sign ─► receipts/dev.json
-staging    ─► cub scout landed --verify-pod-images ─► receipt sign ─► receipts/staging.json
-prod-east  ─► cub scout landed --verify-pod-images ─► receipt sign ─► receipts/prod-east.json
-prod-west  ─► cub scout landed --verify-pod-images ─► receipt sign ─► receipts/prod-west.json
-                                                                             │
-                                                                             ▼
-               cub scout receipt verify-fleet --inputs ./receipts --pubkey pub.pem \
-                 --revision <sha> --require-clusters dev,staging,prod-east,prod-west
-                                                                             │
-                                                                             ▼
-                                        fleet-receipt-verification/v1 (answer.state)
+dev        ─► cub scout landed --verify-pod-images --image <digest> ─► receipt sign ─► receipts/dev.json
+staging    ─► cub scout landed --verify-pod-images --image <digest> ─► receipt sign ─► receipts/staging.json
+prod-east  ─► cub scout landed --verify-pod-images --image <digest> ─► receipt sign ─► receipts/prod-east.json
+prod-west  ─► cub scout landed --verify-pod-images --image <digest> ─► receipt sign ─► receipts/prod-west.json
+                                                                                              │
+                                                                                              ▼
+                                cub scout receipt verify-fleet --inputs ./receipts --pubkey pub.pem \
+                                  --revision <sha> --require-clusters dev,staging,prod-east,prod-west
+                                                                                              │
+                                                                                              ▼
+                                                         fleet-receipt-verification/v1 (answer.state)
 ```
 
 Key properties:
@@ -36,9 +36,12 @@ Key properties:
 - **Strictly read-only:** Each cluster witness only reads controller and Pod
   state (`get`, `list`, `watch`). `receipt sign` and `receipt verify-fleet`
   perform zero Kubernetes calls and zero network calls.
-- **Independent Pod image witness:** `--verify-pod-images` checks running Pod
-  `status.containerStatuses[].imageID` digests directly so a stale Pod cannot
-  produce `landed` even if the GitOps controller reports `Synced`/`Ready`.
+- **Independent Pod image witness:** with `--verify-pod-images` and a pinned
+  `--image` digest, each running Pod's `status.containerStatuses[].imageID` is
+  checked against that digest, so a stale Pod cannot produce `landed` even if
+  the GitOps controller reports `Synced`/`Ready`. Without `--image`, Pods are
+  compared with the workload's own template images, so a matching tag passes.
+  Pin the digest on every cluster whose receipt joins the fleet check.
 - **Deterministic & zero LLM:** Canonical JSON + SHA-256 digest + Ed25519
   signature (`signed-receipt/v1`) verified with Go standard library crypto.
 - **Compact `answer` envelope:** `receipt verify-fleet --format json` emits a
@@ -69,9 +72,10 @@ commit private keys to Git.
 
 ### 2. Emit One Signed Receipt Per Cluster
 
-Run `landed --verify-pod-images` against each cluster in your promotion
-pipeline (`dev`, `staging`, `prod-east`, `prod-west`) and pipe directly into
-`receipt sign`:
+Run `landed --verify-pod-images --image <digest>` against each cluster in your
+promotion pipeline (`dev`, `staging`, `prod-east`, `prod-west`) and pipe
+directly into `receipt sign`. The pinned release image digest is what makes the
+Pod check digest-level: without `--image`, a matching template tag passes.
 
 ```bash
 REV="7c9e2a4f"

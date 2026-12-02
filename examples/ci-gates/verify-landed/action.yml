@@ -22,11 +22,11 @@ inputs:
     required: false
     default: ""
   verify-pod-images:
-    description: "Independently verify running Pod container imageIDs (--verify-pod-images)"
+    description: "Check running Pod images (--verify-pod-images) against image when set, else the digest anchor, else the workload's template images; digest-level only when the expected image is a digest"
     required: false
     default: "false"
   image:
-    description: "Expected running Pod image reference or sha256 digest (--image; requires verify-pod-images: true)"
+    description: "Expected running Pod image reference or sha256 digest (--image; requires verify-pod-images: true). Pin a digest (repo@sha256:... or sha256:...) for digest-level proof; a tag is matched by name"
     required: false
     default: ""
   wait:

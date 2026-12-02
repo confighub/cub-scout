@@ -17,7 +17,7 @@ a write, **after** a write, and when producing durable delivery proof.
 | Cluster or Git writes (`apply`, `patch`, `commit`, `push`, `cub` mutations) | **Owns** (sets `--field-manager agent/<tool>[/<run>]`) | **Zero cluster writes** (`get`, `list`, `watch` only) |
 | Sync triggers, rollbacks, remediation, approvals | **Owns** (or delegates to GitOps controller / `ChangeWorkflow`) | Never triggers sync or remediation |
 | Pre-write live-cluster safety sensing | Calls `cub scout before-write` | **Owns** (`before-write` / MCP `before_write`) |
-| Post-write landing & running Pod `imageID` verification | Calls `cub scout landed --verify-pod-images` | **Owns** (`landed` / MCP `landed`) |
+| Post-write landing & running Pod `imageID` verification | Calls `cub scout landed --verify-pod-images --image <image@sha256:…>` | **Owns** (`landed` / MCP `landed`) |
 | Tamper-evident offline delivery proof & fleet aggregation | Stores/transports signed artifacts | **Owns** (`receipt sign`, `receipt verify`, `receipt verify-fleet`) |
 | AI / LLM reasoning | Agent host / skill | **Zero LLM** — 100% deterministic parsing |
 
@@ -87,19 +87,30 @@ The `answer` block is CI-enforced at `<= 700` bytes (measured at 672 bytes in
 ## Hook 2 — After Write: `cub scout landed`
 
 Invoke after pushing a Git commit, publishing an OCI digest, or updating a
-ConfigHub Unit to prove the exact anchored revision reached running Pods:
+ConfigHub Unit to check that the anchored revision was applied and rolled out,
+and that every running Pod is on the image digest you pinned:
 
 ```bash
 cub scout landed <kind/name> -n <ns> \
   --revision <sha> \
   --verify-pod-images \
+  --image <image@sha256:…> \
   --wait 60s \
   --format json
 ```
 
 Supply exactly one anchor: `--revision <sha>`, `--digest sha256:...`, or
-`--unit-revision <rev>`. Add `--image <ref-or-sha256>` when pinning an explicit
-expected container image or digest alongside `--verify-pod-images`.
+`--unit-revision <rev>`. `--image <ref-or-sha256>` (requires
+`--verify-pod-images`) sets the image the running Pods must be on:
+
+- **Pinned digest** (`<image@sha256:…>` or a bare `sha256:…`): each running
+  Pod must have a container whose `status.containerStatuses[].imageID` is on
+  that digest. This is digest-level proof.
+- **Tag** (`<image>:<tag>`): matched by name, so Pods running different digests
+  behind the same tag pass.
+- **No `--image`**: a `--digest` anchor is itself the expected Pod image
+  digest; a `--revision` or `--unit-revision` check compares Pods with the
+  workload's own template images, so a matching tag passes.
 
 MCP equivalent: tool `landed` (bounded `--wait` is capped at `60s` on MCP and
 `5m` on CLI; poll interval defaults to `5s`, minimum `2s`).
@@ -113,9 +124,9 @@ Callers **must** branch on `.answer.state` rather than exit code alone:
 
 | `answer.state` | Meaning | Required caller action |
 |---|---|---|
-| `landed` | Controller applied the exact anchor, workload rolled out, and (with `--verify-pod-images`) running Pod `status.containerStatuses[].imageID` digests match. | Mark rollout verified and optionally sign the receipt. |
+| `landed` | Controller applied the exact anchor, workload rolled out, and (with `--verify-pod-images`) every running Pod matched the expected image. Digest-level only when that image is a digest (a pinned `--image`, or a `--digest` anchor without `--image`); otherwise a matching tag passes. | Mark rollout verified and optionally sign the receipt. |
 | `converging` | Source fetch, controller reconcile, or workload rollout is still in progress (`convergence.recheckAfterSeconds` hints the next poll). | Keep polling (using `--if-unchanged`) or wait until `--wait` completes. |
-| `not-landed` | Broken delivery link (`brokenLink.stage`), wrong settled revision, failed workload, or running Pod `imageID` mismatch (even if the controller claims `Synced`/`Ready`). | Fail closed; surface `brokenLink` and `answer.reason`. Never treat as success. |
+| `not-landed` | Broken delivery link (`brokenLink.stage`), wrong settled revision, failed workload, or a running Pod not on the expected image (even if the controller claims `Synced`/`Ready`). | Fail closed; surface `brokenLink` and `answer.reason`. Never treat as success. |
 | `not-observable` | Missing anchor, unreadable RBAC scope, unreachable cluster, or unsupported controller. | Fail closed or escalate; never assume landed. |
 
 ### Low-token delta polling (`--if-unchanged`)
@@ -128,6 +139,7 @@ fp="$(jq -r '.fingerprint' landed.json)"
 cub scout landed deploy/api -n prod \
   --revision "$SHA" \
   --verify-pod-images \
+  --image "$IMAGE" \
   --if-unchanged "$fp" \
   --format json
 ```
@@ -144,12 +156,16 @@ with Ed25519 and verify promotion across `dev` → `staging` → `prod` with zer
 cluster or network access:
 
 ```bash
-# On each environment after landed succeeds (offline Ed25519 signing)
-cub scout landed deploy/api -n dev  --revision "$SHA" --verify-pod-images --format json \
+# On each environment after landed succeeds (offline Ed25519 signing).
+# IMAGE is the release image pinned by digest: <image@sha256:…>
+cub scout landed deploy/api -n dev --revision "$SHA" \
+  --verify-pod-images --image "$IMAGE" --format json \
   | cub scout receipt sign --input - --key "$SIGNING_KEY" -o receipts/dev.signed.json
-cub scout landed deploy/api -n staging --revision "$SHA" --verify-pod-images --format json \
+cub scout landed deploy/api -n staging --revision "$SHA" \
+  --verify-pod-images --image "$IMAGE" --format json \
   | cub scout receipt sign --input - --key "$SIGNING_KEY" -o receipts/staging.signed.json
-cub scout landed deploy/api -n prod --revision "$SHA" --verify-pod-images --format json \
+cub scout landed deploy/api -n prod --revision "$SHA" \
+  --verify-pod-images --image "$IMAGE" --format json \
   | cub scout receipt sign --input - --key "$SIGNING_KEY" -o receipts/prod.signed.json
 
 # Verify the entire fleet offline before promotion or audit sign-off

@@ -110,19 +110,23 @@ Scout does not have to be running beforehand. Each server has its own process
 lifetime and credentials; it is not a fleet service. Bounded MCP calls expose
 cache/freshness and explicit refresh.
 
-Full read-only agent write loop (pre-write safety, post-write Pod image-digest
-witness, air-gapped `--recording`, and offline Ed25519 signed proof):
+Full read-only agent write loop (pre-write safety, a post-write Pod image
+witness that is digest-level when you pin `--image <image@sha256:…>`,
+air-gapped `--recording`, and offline Ed25519 signed proof):
 
 ```bash
 # Before writing: ownership, revert risk, sync windows, contention, PDBs (<1 KB)
 cub scout before-write deploy/api -n prod --field-path .spec.replicas --format json
 
-# After writing: verify anchored revision + running Pod imageIDs
-cub scout landed deploy/api -n prod --revision <sha> --verify-pod-images --wait 60s --format json
+# After writing: verify the anchored revision and that running Pods are on the
+# pinned image digest (without --image, a matching template tag passes)
+cub scout landed deploy/api -n prod --revision <sha> --verify-pod-images \
+  --image <image@sha256:…> --wait 60s --format json > landed.json
 
 # Offline / air-gapped: capture once, evaluate anywhere
 cub scout snapshot --format yaml -o snap.yaml
-cub scout landed deploy/api -n prod --revision <sha> --verify-pod-images --recording snap.yaml --format json
+cub scout landed deploy/api -n prod --revision <sha> --verify-pod-images \
+  --image <image@sha256:…> --recording snap.yaml --format json
 
 # Tamper-evident offline proof (single cluster and multi-cluster fleet)
 cub scout receipt sign --input landed.json --key priv.pem -o signed.json

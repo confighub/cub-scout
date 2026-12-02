@@ -74,8 +74,9 @@ single kube context:
 # 1. Generate a signing key pair once in your CI secret store / KMS wrapper
 cub scout receipt keygen --out-private /secure/priv.pem --out-public ./test-pub.pem
 
-# 2. On each cluster (dev, staging, prod-east, prod-west), verify landing
-#    including running Pod imageID digests and sign the JSON receipt offline:
+# 2. On each cluster (dev, staging, prod-east, prod-west), verify landing,
+#    check running Pod imageIDs against the pinned --image digest, and sign
+#    the JSON receipt offline:
 for cluster in dev staging prod-east prod-west; do
   cub scout landed deploy/api -n payments \
     --revision 7c9e2a4f \
@@ -98,6 +99,10 @@ cub scout receipt verify-fleet \
   --require-clusters dev,staging,prod-east,prod-west \
   --format json
 ```
+
+The `--image` digest is what makes each receipt's Pod check digest-level.
+Without `--image`, `landed --verify-pod-images` compares Pods with the
+workload's own template images, so a matching tag passes.
 
 ## What `verify.sh` Proves
 
