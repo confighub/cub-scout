@@ -1307,13 +1307,23 @@ Bounded read-only wait (`--wait`, default `0s`, CLI max `5m`, MCP max `60s`, pol
 interval `5s`, min `2s`) re-reads until the state leaves `converging` or the
 deadline expires, and records `wait.requestedSeconds`, `wait.elapsedMillis`,
 `wait.polls`, and `wait.settled`. Optional independent Pod image witness
-(`--verify-pod-images`, with optional `--image <ref-or-digest>` or reusing
-`--digest`) inspects running Pods matching the workload's selector (`core/v1`
-`pods`) and compares `status.containerStatuses[].imageID` and `image`; a
-mismatch returns `not-landed` / `workload-failed` (`brokenLink.stage: "workload"`)
-even when the controller reports Ready, and Pod list RBAC denial returns
-`not-observable` / `read-denied`. Supported workload kinds include `Deployment`,
-`StatefulSet`, `DaemonSet`, `Job`, `CronJob`, and Argo `Rollout`
+(`--verify-pod-images`) inspects running Pods matching the workload's selector
+(`core/v1` `pods`) and compares `status.containerStatuses[].imageID` and
+`image` with an expected image. The expected image is `--image <ref-or-digest>`
+when given, otherwise the `--digest` anchor value, otherwise (for `--revision`
+and `--unit-revision`) the workload's own `spec.template` container images.
+An expected digest (`<image@sha256:…>` or bare `sha256:…`) must match the
+digest a running container reports in `imageID` or `image` (for
+`<image@sha256:…>`, the repository too); an expected tag is matched by name, so
+Pods running different digests behind the same tag pass. Only an expected
+digest gives digest-level proof; a tag in `--image` or in the workload template
+does not. With `--image` or a `--digest` anchor, a Pod passes when one of its
+containers matches; the template comparison checks every template container by
+name. A mismatch returns `not-landed` / `workload-failed`
+(`brokenLink.stage: "workload"`) even when the controller reports Ready, and
+Pod list RBAC denial returns `not-observable` / `read-denied`. Supported
+workload kinds include `Deployment`, `StatefulSet`, `DaemonSet`, `Job`,
+`CronJob`, and Argo `Rollout`
 (`argoproj.io/v1alpha1`, where `Paused`, `Progressing`, or generation lag
 returns `converging` / `workload-rolling-out`, and `Degraded` returns
 `not-landed` / `workload-failed`). The `answer` block is bounded under 700 bytes in CI.

@@ -14,7 +14,8 @@ stated, never guessed.
 # ConfigHub plugin (primary)
 cub plugin install confighub/cub-scout
 cub scout before-write deploy/api -n prod --field-path .spec.replicas --format json
-cub scout landed deploy/api -n prod --revision <sha> --verify-pod-images --wait 60s --format json
+cub scout landed deploy/api -n prod --revision <sha> --verify-pod-images \
+  --image <image@sha256:…> --wait 60s --format json
 
 # Or standalone binary
 brew install confighub/tap/cub-scout
@@ -34,7 +35,7 @@ cub-scout trace deploy/argobot -n argobot
 
 | Problem | How `cub-scout` solves it |
 |---|---|
-| **"Synced" doesn't prove your code is running** | Strictly read-only (`get`/`list`/`watch` only). `cub scout landed --verify-pod-images` checks running Pod `status.containerStatuses[].imageID` digests directly against your expected revision/image — returning `not-landed` when Pods disagree even if Flux or Argo CD claims `Synced`/`Ready`. |
+| **"Synced" doesn't prove your code is running** | Strictly read-only (`get`/`list`/`watch` only). With `--verify-pod-images` and a pinned `--image <image@sha256:…>`, `cub scout landed` reads each running Pod's `status.containerStatuses[].imageID` and returns `not-landed` when a Pod is not on that digest, even if Flux or Argo CD reports `Synced`/`Ready`. Without `--image`, a `--revision` check compares Pods with the workload's own template images, so a matching tag passes. |
 | **`kubectl` blows up agent token budgets** | CI-enforced compact JSON byte ceilings across all 13 answer surfaces (**99.78% smaller** than raw Kubernetes objects across [24 benchmarked cluster questions](docs/reference/answer-sizes.md); **82.98% smaller** on `graph blast-radius`), plus ~89-byte `--if-unchanged` delta polls and `--view summary`. |
 | **Multi-agent & GitOps write collisions** | One `<1 KB` pre-write check (`cub scout before-write`) returns live field value, `managedFields` / `agent/<tool>[/<run>]` writer contention, Flux/Argo revert risk, `syncWindows`, `spec.suspend`, PodDisruptionBudgets, and optional `--include-blast-radius` before a write happens. |
 | **No durable proof across clusters or air-gapped environments** | Capture once with secret-stripped `cub scout snapshot`, run `landed`, `trace`, `doctor`, `before-write`, and `graph blast-radius` offline with `--recording`, sign offline Ed25519 receipts (`receipt sign`/`verify`), verify multi-cluster promotion (`receipt verify-fleet`), and export standard in-toto v1 attestations (`receipt export-attestation`). |
@@ -46,8 +47,10 @@ cub-scout trace deploy/argobot -n argobot
 # 1. Before writing: ownership, contention, revert risk, syncWindows, PDBs (<1 KB)
 cub scout before-write deploy/api -n prod --field-path .spec.replicas --include-blast-radius --format json
 
-# 2. After writing: prove revision + running Pod imageIDs across Flux, Argo CD, Rollouts, Helm, kro, Crossplane
-cub scout landed deploy/api -n prod --revision <sha> --verify-pod-images --wait 60s --format json > landed.json
+# 2. After writing: prove the revision landed (Flux, Argo CD, Rollouts, Helm, kro, Crossplane)
+#    and every running Pod is on the pinned image digest
+cub scout landed deploy/api -n prod --revision <sha> --verify-pod-images \
+  --image <image@sha256:…> --wait 60s --format json > landed.json
 
 # 3. Sign & verify tamper-evident offline Ed25519 proof (and export in-toto v1 attestation)
 cub scout receipt sign --input landed.json --key priv.pem -o prod-east.signed.json
@@ -122,8 +125,10 @@ visible; a healthy Pod is not proof that the intended release was delivered.
   depends on the controller and available metadata.
 - **Full read-only agent write loop:** check ownership, revert risk, sync windows,
   writer contention, and PDBs before writing (`cub scout before-write`), verify
-  that an anchored revision actually reached running Pod `imageID`s after writing
-  (`cub scout landed --verify-pod-images`), run the same checks air-gapped from a
+  after writing that an anchored revision landed and, with a pinned
+  `--image <image@sha256:…>`, that every running Pod is on that digest
+  (`cub scout landed --verify-pod-images`; without `--image`, a matching template
+  tag passes), run the same checks air-gapped from a
   secret-stripped capture (`cub scout snapshot` + `--recording`), and sign/verify
   offline Ed25519 proof (`cub scout receipt sign` / `receipt verify`). See the
   [agent write-loop guide](docs/howto/agent-write-loop.md).
@@ -473,7 +478,7 @@ cub-scout receipts (#446) are the **persistence** sibling of `compare`: where `c
 
 | Command | What you get | Inputs |
 |---|---|---|
-| `landed <kind>/<name>` | Verify whether an anchored `--revision`, `--digest`, or `--unit-revision` reached the workload across Flux, Argo CD, Helm, kro, and Crossplane; add `--verify-pod-images` to verify running Pod `imageID` digests, `--wait` for bounded read-only polling, `--if-unchanged` for delta answers, or `--recording` for offline replay | cluster *or* `--recording` snapshot |
+| `landed <kind>/<name>` | Verify whether an anchored `--revision`, `--digest`, or `--unit-revision` reached the workload across Flux, Argo CD, Helm, kro, and Crossplane; add `--verify-pod-images --image <image@sha256:…>` to check that every running Pod is on that digest (without `--image`, a `--revision` or `--unit-revision` check compares Pods with the workload's template images, so a matching tag passes), `--wait` for bounded read-only polling, `--if-unchanged` for delta answers, or `--recording` for offline replay | cluster *or* `--recording` snapshot |
 | `receipt verify <kind>/<name>` | Build a typed, fingerprinted receipt asserting a resource predicate. Predicates include `applied-matches-spec`, `source-truth-pass`, `no-manual-edits-since`, `object-set-matches`, `workloads-converged`, and `prerequisites-met`. Add `--with-confighub` to attach bounded, object-correlated delivery evidence as supporting evidence; it does not change which system owns delivery or application-health truth. Verdicts: PASS / WATCH / BLOCK / INCONCLUSIVE. | cluster (+ ConfigHub for `source-truth-pass` and optional `--with-confighub`) |
 | `receipt verify --file <path> --scope namespace/<ns>` | Build an install/object-set receipt (`object-set-matches`) proving every desired object in rendered YAML is present live and every authored field still matches. Add `--predicate workloads-converged` to prove rendered workloads reached a ready runtime state, with `--grace-window` measured from current-generation progress signals. | cluster + rendered YAML |
 | `receipt verify --fail-on <verdict>` | Same, plus CI-gate exit semantics: exit 2 when the receipt's verdict matches the listed set (`WATCH` / `BLOCK` / `INCONCLUSIVE` / `any-non-pass`). Artifact is preserved on fail. | cluster |

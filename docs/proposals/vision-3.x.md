@@ -158,8 +158,10 @@ Shipped in `v3.2.0` (`#1034`–`#1041`):
   `syncWindows`, and PDBs.
 - **After writing (`landed --verify-pod-images`):** One uniform,
   revision-anchored answer across Flux, Argo CD, Helm v3/v4, kro, Crossplane,
-  and Argo Rollouts — verifying running Pod `imageID` digests independently of
-  controller self-report.
+  and Argo Rollouts. With a pinned `--image <image@sha256:…>`, it checks running
+  Pod `imageID` digests independently of controller self-report; without
+  `--image`, Pods are compared with the workload's template images, so a
+  matching tag passes.
 - **Agent economics & safety:** 99.78% fewer bytes than raw K8s objects
   (CI-enforced ceilings + 89-byte `--if-unchanged` delta polls), zero LLM in
   the read path, all cluster text quoted, air-gapped via `snapshot` +
