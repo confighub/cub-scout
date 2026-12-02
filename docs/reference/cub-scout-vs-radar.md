@@ -39,7 +39,7 @@ stick and did it land — and can I prove it, without touching anything?"**
 | Cluster writes | **Yes, by default** — restart, scale, set-image, apply, node drain; Helm upgrade/rollback/uninstall; GitOps sync/suspend/resume/reconcile/rollback | **None** — read-only by construction (`Get`/`List`/`Watch` only) |
 | Read-only mode | Opt-in: `/mcp-readonly`, `--mcp-read-only`, `--disable-exec`, `--disable-helm-write` (UI writes still possible) | The only mode; enforced in CI + static grep + runtime filter |
 | Before a write | Performs the write (UI or MCP write tools); no pre-write check in the docs read | `before-write` (< 1 KB): owner, live field value, writer contention, revert risk (Flux `suspend`, Argo `syncWindows` / `selfHeal`), PDBs, optional `--include-blast-radius`; writes nothing |
-| Did the change reach running Pods? | GitOps sync / health state and live Pods; no check against an expected revision in the docs read | `landed --verify-pod-images`: running Pod `imageID` digests checked against the expected revision or image; `not-landed` when Pods disagree, even if Flux or Argo CD reports `Synced` / `Ready` |
+| Did the change reach running Pods? | GitOps sync / health state and live Pods; no check against an expected revision in the docs read | `landed --verify-pod-images --image <image@sha256:…>`: each running Pod's `imageID` checked against the pinned digest; `not-landed` when a Pod is not on it, even if Flux or Argo CD reports `Synced` / `Ready`. Without `--image`, Pods are compared with the workload's own template images, so a matching tag passes |
 | AI | AI investigations via your agent CLI (Claude Code / Codex / Cursor / OpenCode); applies fixes on approval | None — deterministic, no AI/ML in ownership logic |
 | MCP | On by default; `/mcp` (full, incl. write tools) + `/mcp-readonly` | `mcp serve` — read-only-by-construction tool catalog, including `before_write`, `landed` and `graph_blast_radius` |
 | Per-field change cause | Not modeled | `manual-edit` vs `controller-drift` vs `unknown`, from `managedFields` |
@@ -70,10 +70,11 @@ dashboard**, not just things cub-scout also happens to do:
    health state and the live Pods. `landed` takes the revision, digest or unit revision
    you expected and checks whether it reached the workload — Deployments, StatefulSets,
    DaemonSets, Jobs, CronJobs and Argo Rollouts under Flux, Argo CD, Helm, kro or
-   Crossplane. `--verify-pod-images` reads each running Pod's
-   `status.containerStatuses[].imageID` and returns `not-landed` when Pods disagree, even
-   if the controller reports `Synced` / `Ready`. `--wait` polls read-only for a bounded
-   time (at most 5 minutes).
+   Crossplane. With `--verify-pod-images` and a pinned `--image <image@sha256:…>`, it
+   reads each running Pod's `status.containerStatuses[].imageID` and returns `not-landed`
+   when a Pod is not on that digest, even if the controller reports `Synced` / `Ready`.
+   Without `--image`, Pods are compared with the workload's own template images, so a
+   matching tag passes. `--wait` polls read-only for a bounded time (at most 5 minutes).
 
 2. **Know what a write will meet before it happens.** Radar performs the action.
    `before-write` answers in under 1 KB what the action would run into: the live field
@@ -190,26 +191,32 @@ Closed since the previous revision: **receipt signing** — offline Ed25519
 cub-scout is the read-only first stop for diagnosis, ownership, drift cause, and proof:
 
 ```
-cub-scout doctor                         # cluster-wide health: what's broken?
-cub-scout explain deploy/app -n ns       # why? (events, conditions, owner, sync state)
-cub-scout trace   deploy/app -n ns       # where from? (Git source, owner chain, secrets)
-cub-scout compare source-truth ... \     # does live still match the source of truth?
-  --strategy git-argo
-cub-scout receipt verify deploy/app \    # prove it — portable, tamper-evident
-  -n ns --strategy git-argo
+# cluster-wide health: what's broken?
+cub-scout doctor
+# why? (events, conditions, owner, sync state)
+cub-scout explain deploy/app -n ns
+# where from? (Git source, owner chain, secrets)
+cub-scout trace deploy/app -n ns
+# does live still match the source of truth?
+cub-scout compare source-truth deploy/app -n ns --strategy git-argo
+# prove it — portable, tamper-evident
+cub-scout receipt verify deploy/app -n ns --strategy git-argo
 ```
 
 Around a change — made by a person, a CI job, an agent, or Radar — it checks before
 and verifies after:
 
 ```
-cub-scout before-write deploy/app -n ns \       # before: owner, contention, revert risk, PDBs
-  --field-path .spec.replicas --include-blast-radius --format json
-cub-scout landed deploy/app -n ns \             # after: did the revision reach running Pods?
-  --revision <sha> --verify-pod-images --wait 60s --format json > landed.json
-cub-scout receipt sign --input landed.json \    # sign the evidence offline (Ed25519)
-  --key priv.pem -o landed.signed.json
-cub-scout receipt verify-fleet --inputs ./receipts --pubkey pub.pem \  # every required cluster?
+# before: owner, writer contention, revert risk, PDBs, blast radius
+cub-scout before-write deploy/app -n ns --field-path .spec.replicas \
+  --include-blast-radius --format json
+# after: did the revision land, with running Pods on the pinned digest?
+cub-scout landed deploy/app -n ns --revision <sha> --verify-pod-images \
+  --image <image@sha256:…> --wait 60s --format json > landed.json
+# sign the evidence offline (Ed25519)
+cub-scout receipt sign --input landed.json --key priv.pem -o receipts/prod.signed.json
+# did the same revision land on every required cluster?
+cub-scout receipt verify-fleet --inputs ./receipts --pubkey pub.pem \
   --revision <sha> --require-clusters dev,staging,prod
 ```
 
