@@ -96,7 +96,7 @@ DELIVERY TREE  (context prod-east)
 Each deployer's resources are what it reports about itself. They are not checked against the cluster.
   ! 1 reported but not found in the cluster
   ! 1 with no status: not reconciled
-  ! 1 of a kind whose children are not read yet
+  ! 1 report nothing about what they applied
 
 Application argocd/platform  ·  Synced / Healthy  ·  auto-sync on, self-heal on, prune on
 ├─ Application argocd/gone
@@ -111,10 +111,9 @@ Application argocd/platform  ·  Synced / Healthy  ·  auto-sync on, self-heal o
 
 Kustomization flux-system/apps  ·  suspend off, prune on, force off, wait off
    ! not reconciled: the object has no status
-   ! what a Kustomization delivers is not read yet (#856)
+   ! reports nothing about what it applied: the Kustomization has no status.inventory
 
 Note: No resource health is reported: Argo CD keeps it in its own tree, not on the Application. A resource with no health shown is not known to be healthy.
-Note: What a Flux Kustomization or HelmRelease delivers is not read yet (#856); those deployers are shown without their children.
 Reads:
   Argo CD Application: read (2)
   Flux Kustomization: read (1)
@@ -170,9 +169,9 @@ func TestGitOpsTreeJSONIsTheWholeTreeAndSaysWhatItIs(t *testing.T) {
 
 	require.True(t, report.Complete)
 	require.Equal(t, deliveryTreeEvidence, report.Evidence)
-	require.Equal(t, agent.DeliveryTreeSummary{Roots: 2, Deployers: 4, Resources: 4, MaxDepth: 1, NotFound: 1, NotReconciled: 1, NotSupported: 1}, report.Summary)
+	require.Equal(t, agent.DeliveryTreeSummary{Roots: 2, Deployers: 4, Resources: 4, MaxDepth: 1, NotFound: 1, NotReconciled: 1, NoneReported: 1}, report.Summary)
 	require.Len(t, report.Reads, 3)
-	require.Len(t, report.Notes, 2)
+	require.Len(t, report.Notes, 1)
 	require.Nil(t, report.Filters)
 	require.Nil(t, report.Shown)
 
@@ -215,7 +214,7 @@ func TestGitOpsTreeSummaryViewCountsLeavesAndNamesTheExceptions(t *testing.T) {
 	require.Equal(t, deliveryTreeEvidence, document.Evidence)
 	require.Equal(t, 4, document.Summary.Deployers)
 	require.Len(t, document.Reads, 3)
-	require.Len(t, document.Notes, 2)
+	require.Len(t, document.Notes, 1)
 
 	require.Equal(t, deliveryTreeSummaryNode{
 		Deployer: "Application argocd/platform", Sync: "Synced", Health: "Healthy",
@@ -231,7 +230,7 @@ func TestGitOpsTreeSummaryViewCountsLeavesAndNamesTheExceptions(t *testing.T) {
 		},
 	}, document.Tree[0])
 	require.Equal(t, "Kustomization flux-system/apps", document.Tree[1].Deployer)
-	require.Contains(t, document.Tree[1].Marks, "what a Kustomization delivers is not read yet (#856)")
+	require.Contains(t, document.Tree[1].Marks, "reports nothing about what it applied: the Kustomization has no status.inventory")
 }
 
 func TestGitOpsTreeFiltersKeepTheDeployersAbove(t *testing.T) {
@@ -633,4 +632,78 @@ func TestGitOpsTreeTextMarks(t *testing.T) {
 		})
 	}
 	require.Contains(t, renderDeliveryTreeASCII(report, 25), "  ! 2 reported by more than one deployer")
+}
+
+func treeFluxKS(namespace, name string, spec map[string]interface{}, entries []interface{}) *unstructured.Unstructured {
+	ks := settingsObject("kustomize.toolkit.fluxcd.io/v1", "Kustomization", namespace, name, spec)
+	status := map[string]interface{}{
+		"lastAppliedRevision": "main@sha1:abc",
+		"conditions": []interface{}{
+			map[string]interface{}{"type": "Ready", "status": "True", "message": "Applied revision: main@sha1:abc"},
+		},
+	}
+	if entries != nil {
+		status["inventory"] = map[string]interface{}{"entries": entries}
+	}
+	ks.Object["status"] = status
+	return ks
+}
+
+func treeFluxHR(namespace, name string, entries []interface{}) *unstructured.Unstructured {
+	hr := settingsObject("helm.toolkit.fluxcd.io/v2", "HelmRelease", namespace, name, nil)
+	status := map[string]interface{}{
+		"conditions": []interface{}{
+			map[string]interface{}{"type": "Ready", "status": "True", "message": "Helm upgrade succeeded"},
+		},
+	}
+	if entries != nil {
+		status["inventory"] = map[string]interface{}{"entries": entries}
+	}
+	hr.Object["status"] = status
+	return hr
+}
+
+func TestGitOpsTreeFluxMultiLevelDepthAndKindFilter(t *testing.T) {
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), settingsListKinds,
+		treeFluxKS("flux-system", "root", map[string]interface{}{"prune": true}, []interface{}{
+			map[string]interface{}{"id": "_team-a__Namespace", "v": "v1"},
+			map[string]interface{}{"id": "flux-system_child_kustomize.toolkit.fluxcd.io_Kustomization", "v": "v1"},
+			map[string]interface{}{"id": "flux-system_legacy-hr_helm.toolkit.fluxcd.io_HelmRelease", "v": "v2"},
+		}),
+		treeFluxKS("flux-system", "child", map[string]interface{}{"prune": true}, []interface{}{
+			map[string]interface{}{"id": "team-a_api_apps_Deployment", "v": "v1"},
+			map[string]interface{}{"id": "team-a_api__Service", "v": "v1"},
+		}),
+		treeFluxHR("flux-system", "legacy-hr", nil),
+	)
+
+	// Full tree renders root -> child -> Deployment + Service, cluster-scoped Namespace, and missing-inventory HelmRelease.
+	full := treeReport(t, client, deliveryTreeParams{})
+	ascii := renderDeliveryTreeASCII(full, 25)
+	require.Contains(t, ascii, "Kustomization flux-system/root  ·  Ready=True")
+	require.Contains(t, ascii, "Kustomization flux-system/child  ·  Ready=True")
+	require.Contains(t, ascii, "Deployment team-a/api\n")
+	require.Contains(t, ascii, "Service team-a/api\n")
+	require.Contains(t, ascii, "Namespace team-a\n")
+	require.Contains(t, ascii, "HelmRelease flux-system/legacy-hr  ·  Ready=True")
+	require.Contains(t, ascii, "! reports nothing about what it applied: the HelmRelease has no status.inventory")
+	require.Contains(t, ascii, "Flux status.inventory lists resource identities only")
+
+	// --depth 1 stops at child Kustomization without walking its resources.
+	depth1 := treeReport(t, client, deliveryTreeParams{Depth: 1})
+	depth1ASCII := renderDeliveryTreeASCII(depth1, 25)
+	require.Contains(t, depth1ASCII, "Kustomization flux-system/child")
+	require.Contains(t, depth1ASCII, "! not walked further: --depth")
+	require.NotContains(t, depth1ASCII, "Deployment team-a/api")
+
+	// --kind Deployment keeps root -> child -> Deployment, hides Service & Namespace,
+	// and keeps legacy-hr because its children were not seen.
+	filtered := treeReport(t, client, deliveryTreeParams{Kinds: []string{"Deployment"}})
+	filteredASCII := renderDeliveryTreeASCII(filtered, 25)
+	require.Contains(t, filteredASCII, "Kustomization flux-system/root")
+	require.Contains(t, filteredASCII, "Kustomization flux-system/child")
+	require.Contains(t, filteredASCII, "Deployment team-a/api")
+	require.NotContains(t, filteredASCII, "Service team-a/api")
+	require.NotContains(t, filteredASCII, "Namespace team-a")
+	require.Contains(t, filteredASCII, "HelmRelease flux-system/legacy-hr")
 }
