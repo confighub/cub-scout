@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,15 +19,19 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const fleetReceiptVerificationSchemaVersion = "fleet-receipt-verification/v1"
+const (
+	fleetReceiptVerificationSchemaVersion = "fleet-receipt-verification/v1"
+	fleetLandedAttestationPredicateType   = "https://confighub.com/attestations/fleet-landed/v1"
+)
 
 var (
-	receiptVerifyFleetInputs          []string
-	receiptVerifyFleetPubKey          string
-	receiptVerifyFleetRevision        string
-	receiptVerifyFleetRequireClusters []string
-	receiptVerifyFleetMaxAge          time.Duration
-	receiptVerifyFleetFormat          string
+	receiptVerifyFleetInputs            []string
+	receiptVerifyFleetPubKey            string
+	receiptVerifyFleetRevision          string
+	receiptVerifyFleetRequireClusters   []string
+	receiptVerifyFleetMaxAge            time.Duration
+	receiptVerifyFleetFormat            string
+	receiptVerifyFleetExportAttestation string
 
 	// receiptVerifyFleetNow is overridden in tests for deterministic timestamps and max-age checks.
 	receiptVerifyFleetNow = func() time.Time { return time.Now().UTC() }
@@ -47,6 +52,7 @@ missing required cluster.
 Examples:
   cub-scout receipt verify-fleet --inputs ./fleet-receipts --pubkey pub.pem --format json
   cub-scout receipt verify-fleet --inputs dev.signed.json,prod.signed.json --pubkey pub.pem --revision a1b2c3d --require-clusters dev,staging,prod
+  cub-scout receipt verify-fleet --inputs ./fleet-receipts --pubkey pub.pem --revision a1b2c3d --export-attestation fleet.att.json
 `,
 	Args: cobra.NoArgs,
 	RunE: runReceiptVerifyFleet,
@@ -61,6 +67,7 @@ func init() {
 	receiptVerifyFleetCmd.Flags().StringSliceVar(&receiptVerifyFleetRequireClusters, "require-clusters", nil, "Required cluster names (repeatable or comma-separated); missing clusters are reported as not-observable")
 	receiptVerifyFleetCmd.Flags().DurationVar(&receiptVerifyFleetMaxAge, "max-age", 0, "Maximum allowed receipt age relative to evaluation time; stale receipts add a stale unknown")
 	receiptVerifyFleetCmd.Flags().StringVar(&receiptVerifyFleetFormat, "format", "ascii", "Output format: ascii or json")
+	receiptVerifyFleetCmd.Flags().StringVar(&receiptVerifyFleetExportAttestation, "export-attestation", "", "Write a deterministic in-toto Statement v1 fleet attestation JSON file (only written when all receipt signatures verify)")
 }
 
 type fleetReceiptVerificationOutput struct {
@@ -113,6 +120,34 @@ type fleetVerifyOptions struct {
 	Now              time.Time
 }
 
+type fleetLandedAttestationStatement struct {
+	Type          string                          `json:"_type"`
+	Subject       []agent.Subject                 `json:"subject"`
+	PredicateType string                          `json:"predicateType"`
+	Predicate     fleetLandedAttestationPredicate `json:"predicate"`
+}
+
+type fleetLandedAttestationPredicate struct {
+	Revision         string                          `json:"revision,omitempty"`
+	State            string                          `json:"state"`
+	RequiredClusters []string                        `json:"requiredClusters,omitempty"`
+	MissingClusters  []string                        `json:"missingClusters,omitempty"`
+	Clusters         []fleetLandedAttestationCluster `json:"clusters"`
+}
+
+type fleetLandedAttestationCluster struct {
+	Cluster       string `json:"cluster"`
+	Target        string `json:"target,omitempty"`
+	Revision      string `json:"revision,omitempty"`
+	State         string `json:"state"`
+	ObservedAt    string `json:"observedAt,omitempty"`
+	SignedAt      string `json:"signedAt,omitempty"`
+	KeyID         string `json:"keyId,omitempty"`
+	PayloadDigest string `json:"payloadDigest,omitempty"`
+	Verified      bool   `json:"verified"`
+	Stale         bool   `json:"stale"`
+}
+
 func runReceiptVerifyFleet(cmd *cobra.Command, _ []string) error {
 	format := strings.ToLower(strings.TrimSpace(receiptVerifyFleetFormat))
 	if format != "ascii" && format != "json" {
@@ -146,6 +181,17 @@ func runReceiptVerifyFleet(cmd *cobra.Command, _ []string) error {
 		MaxAge:           receiptVerifyFleetMaxAge,
 		Now:              receiptVerifyFleetNow().UTC(),
 	})
+
+	exportPath := strings.TrimSpace(receiptVerifyFleetExportAttestation)
+	if exportPath != "" && out.Summary.InvalidReceipts == 0 {
+		stmt, err := buildFleetLandedAttestationStatement(out)
+		if err != nil {
+			return newExitCodeError(err, 1)
+		}
+		if err := writeFleetAttestationStatementFile(exportPath, stmt); err != nil {
+			return err
+		}
+	}
 
 	if err := renderFleetReceiptOutput(cmd.OutOrStdout(), out, format); err != nil {
 		return err
@@ -775,4 +821,152 @@ func parseFleetTimestamp(raw string) (time.Time, bool) {
 		return ts.UTC(), true
 	}
 	return time.Time{}, false
+}
+
+func buildFleetLandedAttestationStatement(out fleetReceiptVerificationOutput) (*fleetLandedAttestationStatement, error) {
+	if out.Answer == nil {
+		return nil, fmt.Errorf("cannot export fleet attestation: missing verification answer")
+	}
+	if out.Summary.InvalidReceipts > 0 {
+		return nil, fmt.Errorf("cannot export fleet attestation: %d receipt(s) failed signature or digest verification", out.Summary.InvalidReceipts)
+	}
+	if out.Summary.ValidSignatures == 0 {
+		return nil, fmt.Errorf("cannot export fleet attestation: no verified receipts")
+	}
+
+	subjects := make([]agent.Subject, 0, out.Summary.ValidSignatures)
+	clusters := make([]fleetLandedAttestationCluster, 0, len(out.Clusters))
+	var missingClusters []string
+
+	uniformRev := ""
+	uniformRevSet := false
+	uniformRevMixed := false
+
+	for _, c := range out.Clusters {
+		if c.Missing {
+			missingClusters = append(missingClusters, c.Cluster)
+		} else if c.Valid {
+			sha256Hex, ok := strings.CutPrefix(strings.TrimSpace(c.PayloadDigest), "sha256:")
+			if !ok || sha256Hex == "" {
+				return nil, fmt.Errorf("cannot export fleet attestation: cluster %q missing valid sha256 payloadDigest", c.Cluster)
+			}
+			subjects = append(subjects, agent.Subject{
+				Name: formatAttestationSubjectName(c.Cluster, c.Target),
+				Digest: map[string]string{
+					"sha256": sha256Hex,
+				},
+			})
+			rev := strings.TrimSpace(c.Revision)
+			if rev != "" {
+				if !uniformRevSet {
+					uniformRev = rev
+					uniformRevSet = true
+				} else if uniformRev != rev {
+					uniformRevMixed = true
+				}
+			}
+		}
+
+		clusters = append(clusters, fleetLandedAttestationCluster{
+			Cluster:       c.Cluster,
+			Target:        c.Target,
+			Revision:      c.Revision,
+			State:         c.State,
+			ObservedAt:    c.ObservedAt,
+			SignedAt:      c.SignedAt,
+			KeyID:         c.KeyID,
+			PayloadDigest: c.PayloadDigest,
+			Verified:      c.Valid,
+			Stale:         c.Stale,
+		})
+	}
+
+	sort.Slice(subjects, func(i, j int) bool {
+		if subjects[i].Name != subjects[j].Name {
+			return subjects[i].Name < subjects[j].Name
+		}
+		return subjects[i].Digest["sha256"] < subjects[j].Digest["sha256"]
+	})
+	sort.Slice(clusters, func(i, j int) bool {
+		if clusters[i].Cluster != clusters[j].Cluster {
+			return clusters[i].Cluster < clusters[j].Cluster
+		}
+		if clusters[i].Target != clusters[j].Target {
+			return clusters[i].Target < clusters[j].Target
+		}
+		return clusters[i].PayloadDigest < clusters[j].PayloadDigest
+	})
+	sort.Strings(missingClusters)
+
+	var requiredClusters []string
+	if len(out.RequiredClusters) > 0 {
+		requiredClusters = append([]string(nil), out.RequiredClusters...)
+		sort.Strings(requiredClusters)
+	}
+
+	revision := strings.TrimSpace(out.ExpectedRevision)
+	if revision == "" && uniformRevSet && !uniformRevMixed {
+		revision = uniformRev
+	}
+
+	return &fleetLandedAttestationStatement{
+		Type:          agent.StatementType,
+		Subject:       subjects,
+		PredicateType: fleetLandedAttestationPredicateType,
+		Predicate: fleetLandedAttestationPredicate{
+			Revision:         revision,
+			State:            out.Answer.State,
+			RequiredClusters: requiredClusters,
+			MissingClusters:  missingClusters,
+			Clusters:         clusters,
+		},
+	}, nil
+}
+
+func writeFleetAttestationStatementFile(outPath string, stmt *fleetLandedAttestationStatement) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(stmt); err != nil {
+		return fmt.Errorf("marshal fleet attestation statement: %w", err)
+	}
+
+	dir := filepath.Dir(outPath)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create attestation output directory %s: %w", dir, err)
+		}
+	} else {
+		dir = "."
+	}
+
+	tmpFile, err := os.CreateTemp(dir, ".fleet-attestation-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp attestation file in %s: %w", dir, err)
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := func() {
+		_ = os.Remove(tmpPath)
+	}
+
+	if _, err := tmpFile.Write(buf.Bytes()); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return fmt.Errorf("write temp attestation file %s: %w", tmpPath, err)
+	}
+	if err := tmpFile.Chmod(0o644); err != nil {
+		_ = tmpFile.Close()
+		cleanup()
+		return fmt.Errorf("chmod temp attestation file %s: %w", tmpPath, err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		cleanup()
+		return fmt.Errorf("close temp attestation file %s: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, outPath); err != nil {
+		cleanup()
+		return fmt.Errorf("rename attestation file to %s: %w", outPath, err)
+	}
+	return nil
 }
