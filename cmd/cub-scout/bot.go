@@ -24,6 +24,8 @@ const (
 	botEmitReceiptOnEnv       = "CUB_SCOUT_BOT_EMIT_RECEIPT_ON"
 	botEmitReceiptBatchCapEnv = "CUB_SCOUT_BOT_EMIT_RECEIPT_BATCH_CAP"
 	botWatchBackedEnv         = "CUB_SCOUT_BOT_WATCH_BACKED"
+	botSignKeyEnv             = "CUB_SCOUT_BOT_SIGN_KEY"
+	botTargetSlugEnv          = "CUB_SCOUT_BOT_TARGET_SLUG"
 )
 
 var (
@@ -38,6 +40,8 @@ var (
 	botEmitReceiptOn       string
 	botEmitReceiptBatchCap int
 	botWatchBacked         bool
+	botSignKey             string
+	botTargetSlug          string
 )
 
 var botCmd = &cobra.Command{
@@ -61,6 +65,8 @@ Environment variables mirror the flags for Kubernetes manifests:
   CUB_SCOUT_BOT_EMIT_RECEIPT_ON
   CUB_SCOUT_BOT_EMIT_RECEIPT_BATCH_CAP
   CUB_SCOUT_BOT_WATCH_BACKED
+  CUB_SCOUT_BOT_SIGN_KEY
+  CUB_SCOUT_BOT_TARGET_SLUG
 `,
 	RunE: runBot,
 }
@@ -80,6 +86,8 @@ func init() {
 	botCmd.Flags().StringVar(&botEmitReceiptOn, "emit-receipt-on", "", "Comma-separated watch event types to attach a receipt to (or CUB_SCOUT_BOT_EMIT_RECEIPT_ON)")
 	botCmd.Flags().IntVar(&botEmitReceiptBatchCap, "emit-receipt-batch-cap", 10, "Per-poll cap on receipt-build attempts (or CUB_SCOUT_BOT_EMIT_RECEIPT_BATCH_CAP)")
 	botCmd.Flags().BoolVar(&botWatchBacked, "watch-backed", false, "Back inventory and the state scan's reads with Kubernetes watch informers so idle cycles read from cache instead of re-listing (or CUB_SCOUT_BOT_WATCH_BACKED)")
+	botCmd.Flags().StringVar(&botSignKey, "sign-key", "", "Path to an Ed25519 PKCS#8 private key PEM file used to sign attached event receipts offline as signed-receipt/v1 (or CUB_SCOUT_BOT_SIGN_KEY)")
+	botCmd.Flags().StringVar(&botTargetSlug, "target-slug", "", "Optional ConfigHub target slug to tag emitted events with (or CUB_SCOUT_BOT_TARGET_SLUG)")
 }
 
 func runBot(cmd *cobra.Command, args []string) error {
@@ -119,6 +127,8 @@ func botWatchOptionsFromFlags(cmd *cobra.Command) (watchOptions, error) {
 		EmitReceiptOn:       botStringValue(cmd, "emit-receipt-on", botEmitReceiptOn, botEmitReceiptOnEnv),
 		EmitReceiptBatchCap: emitReceiptBatchCap,
 		WatchBacked:         botBoolValue(cmd, "watch-backed", botWatchBacked, botWatchBackedEnv),
+		SignKey:             botStringValue(cmd, "sign-key", botSignKey, botSignKeyEnv),
+		TargetSlug:          botStringValue(cmd, "target-slug", botTargetSlug, botTargetSlugEnv),
 		CommandName:         "cub-scout bot",
 	}, nil
 }

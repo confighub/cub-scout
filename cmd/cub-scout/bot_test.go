@@ -84,6 +84,8 @@ func overrideBotGlobals(t *testing.T) func() {
 	oldMaxQueuedEvents := botMaxQueuedEvents
 	oldEmitReceiptOn := botEmitReceiptOn
 	oldEmitReceiptBatchCap := botEmitReceiptBatchCap
+	oldSignKey := botSignKey
+	oldTargetSlug := botTargetSlug
 
 	botWebhookURL = ""
 	botOutputFile = ""
@@ -95,6 +97,8 @@ func overrideBotGlobals(t *testing.T) func() {
 	botMaxQueuedEvents = 1000
 	botEmitReceiptOn = ""
 	botEmitReceiptBatchCap = 10
+	botSignKey = ""
+	botTargetSlug = ""
 
 	return func() {
 		botWebhookURL = oldWebhookURL
@@ -107,5 +111,7 @@ func overrideBotGlobals(t *testing.T) func() {
 		botMaxQueuedEvents = oldMaxQueuedEvents
 		botEmitReceiptOn = oldEmitReceiptOn
 		botEmitReceiptBatchCap = oldEmitReceiptBatchCap
+		botSignKey = oldSignKey
+		botTargetSlug = oldTargetSlug
 	}
 }
