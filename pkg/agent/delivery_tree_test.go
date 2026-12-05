@@ -291,15 +291,16 @@ func TestDeliveryTreeWhenAKindCannotBeListed(t *testing.T) {
 	require.Equal(t, DeliveryReadNotRead, reads["Application"].Status)
 	require.Equal(t, "forbidden", reads["Application"].Reason)
 
-	// A Flux deployer is in the tree with its own settings, and says its
-	// children are not read yet. That is not "nothing under it".
+	// A Flux deployer with no status is in the tree with its own settings, and
+	// says it reports nothing about what it applied. That is not "nothing under it".
 	require.Equal(t, []string{"flux-system/apps"}, treeNames(tree.Roots))
 	apps := tree.Roots[0]
 	require.Equal(t, DeliveryControllerFlux, apps.Controller)
-	require.Equal(t, DeliveryChildrenNotSupported, apps.Children.Status)
-	require.Contains(t, apps.Children.Reason, "#856")
+	require.Equal(t, DeliveryChildrenNoneReported, apps.Children.Status)
+	require.Contains(t, apps.Children.Reason, "no status.inventory")
 	require.Contains(t, apps.Policies, DeliveryPolicyValue{Name: "prune", Value: "on"})
-	require.Equal(t, 1, tree.Summary.NotSupported)
+	require.Equal(t, 1, tree.Summary.NoneReported)
+	require.Equal(t, 0, tree.Summary.NotSupported)
 }
 
 // A child of a kind that could not be listed is not known to be missing.
@@ -348,7 +349,8 @@ func TestDeliveryTreeFollowsADeployerOfAnotherController(t *testing.T) {
 		Reconciled: true, Health: "Ready=True", Revision: "main@sha1:abc",
 		Conditions: []DeliveryCondition{{Type: "Ready", Status: "True", Message: "Applied revision"}},
 	}, child.State)
-	require.Equal(t, DeliveryChildrenNotSupported, child.Children.Status)
+	require.Equal(t, DeliveryChildrenNoneReported, child.Children.Status)
+	require.Contains(t, child.Children.Reason, "no status.inventory")
 }
 
 func TestIgnoreRulesNamingAnEntry(t *testing.T) {
@@ -711,4 +713,217 @@ func TestDeliveryTreeCountsMalformedEntries(t *testing.T) {
 	require.Empty(t, odd.Children.Deployers)
 	require.Equal(t, 3, odd.Children.Malformed)
 	require.Equal(t, 3, tree.Summary.Malformed)
+}
+
+// fluxEntry is one status.inventory.entries element as Flux writes it.
+func fluxEntry(id, version string) map[string]interface{} {
+	entry := map[string]interface{}{"id": id}
+	if version != "" {
+		entry["v"] = version
+	}
+	return entry
+}
+
+// treeFluxKustomization builds a Flux Kustomization with an optional inventory.
+// A nil entries slice leaves status.inventory absent.
+func treeFluxKustomization(namespace, name string, spec map[string]interface{}, entries []interface{}) *unstructured.Unstructured {
+	ks := deliveryObject("kustomize.toolkit.fluxcd.io/v1", "Kustomization", namespace, name, spec)
+	status := map[string]interface{}{
+		"lastAppliedRevision": "main@sha1:abc123",
+		"conditions": []interface{}{
+			map[string]interface{}{"type": "Ready", "status": "True", "message": "Applied revision: main@sha1:abc123"},
+		},
+	}
+	if entries != nil {
+		status["inventory"] = map[string]interface{}{"entries": entries}
+	}
+	ks.Object["status"] = status
+	return ks
+}
+
+// treeFluxHelmRelease builds a Flux HelmRelease with an optional inventory.
+// A nil entries slice leaves status.inventory absent.
+func treeFluxHelmRelease(namespace, name string, spec map[string]interface{}, entries []interface{}) *unstructured.Unstructured {
+	hr := deliveryObject("helm.toolkit.fluxcd.io/v2", "HelmRelease", namespace, name, spec)
+	status := map[string]interface{}{
+		"conditions": []interface{}{
+			map[string]interface{}{"type": "Ready", "status": "True", "message": "Helm upgrade succeeded"},
+		},
+	}
+	if entries != nil {
+		status["inventory"] = map[string]interface{}{"entries": entries}
+	}
+	hr.Object["status"] = status
+	return hr
+}
+
+func TestDeliveryTreeFluxKustomizationAndHelmRelease(t *testing.T) {
+	client := deliveryClient(
+		treeFluxKustomization("flux-system", "platform", map[string]interface{}{"prune": true}, []interface{}{
+			fluxEntry("_team-a__Namespace", "v1"),
+			fluxEntry("_cluster-reader_rbac.authorization.k8s.io_ClusterRole", "v1"),
+			fluxEntry("flux-system_apps_kustomize.toolkit.fluxcd.io_Kustomization", "v1"),
+			fluxEntry("flux-system_redis_helm.toolkit.fluxcd.io_HelmRelease", "v2"),
+			fluxEntry("flux-system_legacy-chart_helm.toolkit.fluxcd.io_HelmRelease", "v2"),
+			fluxEntry("flux-system_unapplied_kustomize.toolkit.fluxcd.io_Kustomization", "v1"),
+		}),
+		treeFluxKustomization("flux-system", "apps", map[string]interface{}{"prune": true}, []interface{}{
+			fluxEntry("prod_api_apps_Deployment", "v1"),
+			fluxEntry("prod_api__Service", "v1"),
+		}),
+		treeFluxHelmRelease("flux-system", "redis", nil, []interface{}{
+			fluxEntry("prod_redis_apps_StatefulSet", "v1"),
+		}),
+		// HelmRelease without status.inventory (e.g. older Flux or no inventory tracked).
+		treeFluxHelmRelease("flux-system", "legacy-chart", nil, nil),
+		// Kustomization with empty status.inventory.entries.
+		treeFluxKustomization("flux-system", "unapplied", nil, []interface{}{}),
+	)
+
+	tree, err := CollectDeliveryTree(context.Background(), client, DeliveryTreeOptions{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"flux-system/platform"}, treeNames(tree.Roots))
+
+	root := tree.Roots[0]
+	require.Equal(t, DeliveryControllerFlux, root.Controller)
+	require.Equal(t, DeliveryChildrenReported, root.Children.Status)
+	// Cluster-scoped entries have empty namespace.
+	require.Equal(t, []DeliveryReported{
+		{Group: "rbac.authorization.k8s.io", Version: "v1", Kind: "ClusterRole", Namespace: "", Name: "cluster-reader"},
+		{Group: "", Version: "v1", Kind: "Namespace", Namespace: "", Name: "team-a"},
+	}, root.Children.Resources)
+
+	require.Equal(t, []string{
+		"flux-system/legacy-chart",
+		"flux-system/redis",
+		"flux-system/apps",
+		"flux-system/unapplied",
+	}, treeNames(root.Children.Deployers))
+
+	legacyChart := root.Children.Deployers[0]
+	redis := root.Children.Deployers[1]
+	apps := root.Children.Deployers[2]
+	unapplied := root.Children.Deployers[3]
+
+	// HelmRelease without inventory is kept and marked none_reported.
+	require.Equal(t, "HelmRelease", legacyChart.Kind)
+	require.Equal(t, DeliveryChildrenNoneReported, legacyChart.Children.Status)
+	require.Contains(t, legacyChart.Children.Reason, "no status.inventory")
+
+	// HelmRelease with inventory is walked.
+	require.Equal(t, "HelmRelease", redis.Kind)
+	require.Equal(t, DeliveryChildrenReported, redis.Children.Status)
+	require.Equal(t, []DeliveryReported{
+		{Group: "apps", Version: "v1", Kind: "StatefulSet", Namespace: "prod", Name: "redis"},
+	}, redis.Children.Resources)
+
+	// Nested Kustomization is walked to its Deployments and Services.
+	require.Equal(t, "Kustomization", apps.Kind)
+	require.Equal(t, DeliveryChildrenReported, apps.Children.Status)
+	require.Equal(t, []DeliveryReported{
+		{Group: "apps", Version: "v1", Kind: "Deployment", Namespace: "prod", Name: "api"},
+		{Group: "", Version: "v1", Kind: "Service", Namespace: "prod", Name: "api"},
+	}, apps.Children.Resources)
+
+	// Kustomization with empty inventory entries is kept and marked none_reported.
+	require.Equal(t, "Kustomization", unapplied.Kind)
+	require.Equal(t, DeliveryChildrenNoneReported, unapplied.Children.Status)
+	require.Contains(t, unapplied.Children.Reason, "no entries")
+
+	require.Equal(t, DeliveryTreeSummary{
+		Roots: 1, Deployers: 5, Resources: 5, MaxDepth: 1, NoneReported: 2,
+	}, tree.Summary)
+
+	// Depth limit stops at child deployers without walking their resources.
+	limited, err := CollectDeliveryTree(context.Background(), client, DeliveryTreeOptions{Depth: 1})
+	require.NoError(t, err)
+	require.Equal(t, DeliveryChildrenDepthLimit, limited.Roots[0].Children.Deployers[2].Children.Status)
+	require.Equal(t, 2, limited.Summary.Resources)
+	require.Equal(t, 2, limited.Summary.DepthLimited)
+}
+
+func TestDeliveryTreeFluxCyclesAndSharedChildren(t *testing.T) {
+	client := deliveryClient(
+		treeFluxKustomization("flux-system", "ks-a", nil, []interface{}{
+			fluxEntry("flux-system_ks-b_kustomize.toolkit.fluxcd.io_Kustomization", "v1"),
+			fluxEntry("flux-system_shared_kustomize.toolkit.fluxcd.io_Kustomization", "v1"),
+		}),
+		treeFluxKustomization("flux-system", "ks-b", nil, []interface{}{
+			fluxEntry("flux-system_ks-a_kustomize.toolkit.fluxcd.io_Kustomization", "v1"),
+			fluxEntry("flux-system_shared_kustomize.toolkit.fluxcd.io_Kustomization", "v1"),
+		}),
+		treeFluxKustomization("flux-system", "shared", nil, []interface{}{
+			fluxEntry("prod_web_apps_Deployment", "v1"),
+		}),
+	)
+
+	tree, err := CollectDeliveryTree(context.Background(), client, DeliveryTreeOptions{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"flux-system/ks-a"}, treeNames(tree.Roots))
+
+	ksA := tree.Roots[0]
+	ksB := ksA.Children.Deployers[0]
+	require.Equal(t, "ks-b", ksB.Name)
+
+	// Cycle back to ks-a is stopped and marked.
+	cycle := ksB.Children.Deployers[0]
+	require.Equal(t, "ks-a", cycle.Name)
+	require.Equal(t, DeliveryChildrenCycle, cycle.Children.Status)
+	require.Equal(t, 1, tree.Summary.Cycles)
+
+	// Shared child is walked at its first appearance and marked shown_above on the second.
+	firstShared := ksB.Children.Deployers[1]
+	secondShared := ksA.Children.Deployers[1]
+	require.Equal(t, "shared", firstShared.Name)
+	require.Equal(t, "shared", secondShared.Name)
+	require.Equal(t, 2, firstShared.ReportedBy)
+	require.Equal(t, 2, secondShared.ReportedBy)
+	require.Equal(t, DeliveryChildrenReported, firstShared.Children.Status)
+	require.Len(t, firstShared.Children.Resources, 1)
+	require.Equal(t, DeliveryChildrenShownAbove, secondShared.Children.Status)
+	require.Equal(t, 1, tree.Summary.Resources, "counted once")
+}
+
+func TestParseFluxInventoryIDAndMalformedEntries(t *testing.T) {
+	for _, tc := range []struct {
+		id              string
+		ns, name, g, k  string
+		wantOK          bool
+	}{
+		{"prod_api_apps_Deployment", "prod", "api", "apps", "Deployment", true},
+		{"prod_web__Service", "prod", "web", "", "Service", true},
+		{"_team-a__Namespace", "", "team-a", "", "Namespace", true},
+		{"_my_role_rbac.authorization.k8s.io_ClusterRole", "", "my_role", "rbac.authorization.k8s.io", "ClusterRole", true},
+		{"flux-system_apps_kustomize.toolkit.fluxcd.io_Kustomization", "flux-system", "apps", "kustomize.toolkit.fluxcd.io", "Kustomization", true},
+		{"invalid", "", "", "", "", false},
+		{"only_two_parts", "", "", "", "", false},
+		{"ns__apps_Deployment", "", "", "", "", false},
+		{"ns_name_apps_", "", "", "", "", false},
+		{"___", "", "", "", "", false},
+	} {
+		ns, name, group, kind, ok := parseFluxInventoryID(tc.id)
+		require.Equal(t, tc.wantOK, ok, tc.id)
+		if tc.wantOK {
+			require.Equal(t, tc.ns, ns, tc.id)
+			require.Equal(t, tc.name, name, tc.id)
+			require.Equal(t, tc.g, group, tc.id)
+			require.Equal(t, tc.k, kind, tc.id)
+		}
+	}
+
+	source, ok := deliverySourceFor("kustomize.toolkit.fluxcd.io", "Kustomization")
+	require.True(t, ok)
+	ks := treeFluxKustomization("flux-system", "mixed", nil, []interface{}{
+		fluxEntry("prod_api_apps_Deployment", "v1"),
+		"not-a-map",
+		map[string]interface{}{"id": 123},
+		map[string]interface{}{"id": "bad-id", "v": "v1"},
+		map[string]interface{}{"id": "prod_api__Service", "v": 42},
+	})
+	entries, malformed, status, _ := reportedByDeployer(source, ks)
+	require.Equal(t, DeliveryChildrenReported, status)
+	require.Equal(t, 4, malformed)
+	require.Equal(t, []DeliveryReported{
+		{Group: "apps", Version: "v1", Kind: "Deployment", Namespace: "prod", Name: "api"},
+	}, entries)
 }

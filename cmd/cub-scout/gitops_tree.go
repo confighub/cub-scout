@@ -45,13 +45,20 @@ parent's settings apply to the child deployer object itself. Where a parent
 has an ignore rule that names a child, the rule is shown on the child.
 
 Evidence. The tree is built from what each deployer reports about itself in
-the cluster: an Argo CD Application's status.resources. Nothing asks Argo CD's
-own API. A resource in the tree is one the deployer says it manages; it is not
-checked against the cluster. Argo CD 3 keeps resource health in its own tree
-and not on the Application, so a resource shows its sync status and no health.
+the cluster: an Argo CD Application's status.resources, or a Flux
+Kustomization's or HelmRelease's status.inventory.entries. Nothing asks Argo
+CD's or Flux's own API. A resource in the tree is one the deployer says it
+manages; it is not checked against the cluster. Argo CD 3 keeps resource health
+in its own tree and not on the Application, so an Argo CD resource shows its
+sync status and no health. Flux status.inventory records resource identities
+and versions only, so Flux resources show neither sync nor health.
 
-What a Flux Kustomization or HelmRelease delivers is not read yet. They appear
-in the tree with their own state and are marked as such.
+Flux Kustomizations are walked to any depth through status.inventory.entries
+(including nested Kustomizations and HelmReleases). Flux HelmReleases are
+walked the same way when status.inventory.entries is present; when a
+HelmRelease or Kustomization has no status.inventory (for example, older Flux
+versions or before reconciliation), it stays in the tree and is marked as
+reporting nothing about what it applied.
 
 A deployer that could not be read, was not found, or says nothing about what
 it applied is kept in the tree and marked. It is never dropped, and never
@@ -67,6 +74,9 @@ Examples:
 
   # One app-of-apps and everything under it
   cub-scout gitops tree app/platform -n argocd
+
+  # One Flux Kustomization and everything under it
+  cub-scout gitops tree ks/flux-system/apps
 
   # Only the first level under it
   cub-scout gitops tree app/platform --depth 1
@@ -294,10 +304,14 @@ func buildDeliveryTreeReport(ctx context.Context, client dynamic.Interface, para
 		report.Roots = []agent.DeliveryTreeNode{}
 	}
 	if tree.Summary.Resources > 0 && !deliveryTreeReportsHealth(report.Roots) {
-		report.Notes = append(report.Notes, "No resource health is reported: Argo CD keeps it in its own tree, not on the Application. A resource with no health shown is not known to be healthy.")
+		if deliveryTreeHasController(report.Roots, agent.DeliveryControllerArgoCD) {
+			report.Notes = append(report.Notes, "No resource health is reported: Argo CD keeps it in its own tree, not on the Application. A resource with no health shown is not known to be healthy.")
+		} else {
+			report.Notes = append(report.Notes, "No resource health is reported: Flux status.inventory lists resource identities only. A resource with no health shown is not known to be healthy.")
+		}
 	}
 	if tree.Summary.NotSupported > 0 {
-		report.Notes = append(report.Notes, "What a Flux Kustomization or HelmRelease delivers is not read yet (#856); those deployers are shown without their children.")
+		report.Notes = append(report.Notes, "Some deployers are of a kind whose children are not read yet; those deployers are shown without their children.")
 	}
 	if len(params.Healths) > 0 && tree.Summary.Resources > 0 && !deliveryTreeReportsHealth(report.Roots) {
 		report.Notes = append(report.Notes, "--health can match deployers only here: no resource reports a health.")
@@ -320,6 +334,15 @@ func deliveryTreeReportsHealth(nodes []agent.DeliveryTreeNode) bool {
 			}
 		}
 		if deliveryTreeReportsHealth(node.Children.Deployers) {
+			return true
+		}
+	}
+	return false
+}
+
+func deliveryTreeHasController(nodes []agent.DeliveryTreeNode, controller string) bool {
+	for _, node := range nodes {
+		if node.Controller == controller || deliveryTreeHasController(node.Children.Deployers, controller) {
 			return true
 		}
 	}
