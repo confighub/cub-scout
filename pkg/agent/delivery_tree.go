@@ -17,14 +17,15 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
-// The delivery tree answers "what is under this deployer, to any depth" (#855).
+// The delivery tree answers "what is under this deployer, to any depth" (#855, #856).
 //
 // Its evidence is each deployer's own report of what it applied, read from the
-// deployer object in the cluster: an Argo CD Application's status.resources. A
-// reported entry that is itself a deployer this package reads is a child
-// deployer, and is walked the same way. Nothing here asks the controller's own
-// API, and nothing checks a reported resource against the cluster: a leaf is
-// what the deployer says it manages, not what was found.
+// deployer object in the cluster: an Argo CD Application's status.resources, or
+// a Flux Kustomization's or HelmRelease's status.inventory.entries. A reported
+// entry that is itself a deployer this package reads is a child deployer, and
+// is walked the same way. Nothing here asks the controller's own API, and
+// nothing checks a reported resource against the cluster: a leaf is what the
+// deployer says it manages, not what was found.
 
 const (
 	// DeliveryChildrenReported: the deployer lists what it applied. The list
@@ -247,12 +248,101 @@ func deliverySourceFor(group, kind string) (deliverySettingsSource, bool) {
 	return deliverySettingsSource{}, false
 }
 
+// parseFluxInventoryID parses a Flux status.inventory.entries[].id value in
+// cli-utils ObjMetadata format: `<namespace>_<name>_<group>_<kind>`.
+// Cluster-scoped resources have an empty namespace (e.g. `_my-ns__Namespace`),
+// and core-group resources have an empty group (e.g. `prod_web__Service`).
+func parseFluxInventoryID(id string) (namespace, name, group, kind string, ok bool) {
+	first := strings.IndexByte(id, '_')
+	if first < 0 {
+		return "", "", "", "", false
+	}
+	namespace = strings.TrimSpace(id[:first])
+	rest := id[first+1:]
+
+	last := strings.LastIndexByte(rest, '_')
+	if last < 0 {
+		return "", "", "", "", false
+	}
+	kind = strings.TrimSpace(rest[last+1:])
+	rest = rest[:last]
+
+	secondLast := strings.LastIndexByte(rest, '_')
+	if secondLast < 0 {
+		return "", "", "", "", false
+	}
+	group = strings.TrimSpace(rest[secondLast+1:])
+	name = strings.TrimSpace(rest[:secondLast])
+
+	if name == "" || kind == "" {
+		return "", "", "", "", false
+	}
+	return namespace, name, group, kind, true
+}
+
+// reportedByFluxDeployer reads status.inventory.entries from a Flux
+// Kustomization or HelmRelease. Missing or empty inventory is reported as
+// DeliveryChildrenNoneReported so the deployer is kept in the tree and never
+// claimed to deliver nothing.
+func reportedByFluxDeployer(source deliverySettingsSource, object *unstructured.Unstructured) (reported []DeliveryReported, malformed int, status, reason string) {
+	raw, found, err := unstructured.NestedFieldNoCopy(object.Object, "status", "inventory", "entries")
+	if err != nil || !found || raw == nil {
+		return nil, 0, DeliveryChildrenNoneReported, "the " + source.kind + " has no status.inventory"
+	}
+	entries, ok := raw.([]interface{})
+	if !ok {
+		return nil, 0, DeliveryChildrenNoneReported, "status.inventory.entries is not a list"
+	}
+	if len(entries) == 0 {
+		return nil, 0, DeliveryChildrenNoneReported, "the " + source.kind + " status.inventory has no entries"
+	}
+	reported = make([]DeliveryReported, 0, len(entries))
+	for _, entry := range entries {
+		fields, ok := entry.(map[string]interface{})
+		if !ok {
+			malformed++
+			continue
+		}
+		rawID, hasID := fields["id"]
+		id, okID := rawID.(string)
+		if !hasID || !okID {
+			malformed++
+			continue
+		}
+		version := ""
+		if rawV, hasV := fields["v"]; hasV && rawV != nil {
+			v, okV := rawV.(string)
+			if !okV {
+				malformed++
+				continue
+			}
+			version = strings.TrimSpace(v)
+		}
+		namespace, name, group, kind, valid := parseFluxInventoryID(id)
+		if !valid {
+			malformed++
+			continue
+		}
+		reported = append(reported, DeliveryReported{
+			Group:     group,
+			Version:   version,
+			Kind:      kind,
+			Namespace: namespace,
+			Name:      name,
+		})
+	}
+	return reported, malformed, DeliveryChildrenReported, ""
+}
+
 // reportedByDeployer reads what a deployer object says it applied. malformed
 // counts the entries of the list that are not entries: they are left out, and
 // the count is how the caller knows.
 func reportedByDeployer(source deliverySettingsSource, object *unstructured.Unstructured) (reported []DeliveryReported, malformed int, status, reason string) {
+	if source.controller == DeliveryControllerFlux && (source.kind == "Kustomization" || source.kind == "HelmRelease") {
+		return reportedByFluxDeployer(source, object)
+	}
 	if source.controller != DeliveryControllerArgoCD || source.kind != "Application" {
-		return nil, 0, DeliveryChildrenNotSupported, "what a " + source.kind + " delivers is not read yet (#856)"
+		return nil, 0, DeliveryChildrenNotSupported, "what a " + source.kind + " delivers is not read yet"
 	}
 	raw, found, err := unstructured.NestedFieldNoCopy(object.Object, "status", "resources")
 	if err != nil || !found || raw == nil {
@@ -572,8 +662,10 @@ func CollectDeliveryTree(ctx context.Context, client dynamic.Interface, opts Del
 		tree.Summary.Malformed += indexed.malformed
 		respected := respectsIgnoreOnSync(indexed.settings)
 		for _, entry := range indexed.reported {
-			if entry.IgnoredByParent = ignoreRulesNaming(indexed.settings.IgnoreRules, entry); len(entry.IgnoredByParent) > 0 {
-				entry.IgnoreRespectedOnSync = respected
+			if source.controller == DeliveryControllerArgoCD {
+				if entry.IgnoredByParent = ignoreRulesNaming(indexed.settings.IgnoreRules, entry); len(entry.IgnoredByParent) > 0 {
+					entry.IgnoreRespectedOnSync = respected
+				}
 			}
 			childSource, isDeployer := deliverySourceFor(entry.Group, entry.Kind)
 			if !isDeployer {
