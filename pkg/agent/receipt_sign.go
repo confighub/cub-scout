@@ -234,6 +234,13 @@ func VerifySignedReceipt(envelopeBytes, pubKeyPEM []byte) (*SignedReceiptVerific
 	return res, nil
 }
 
+// ValidateEd25519PrivateKeyPEM validates that privPEM contains a valid PKCS#8
+// Ed25519 private key PEM block without returning or logging key material.
+func ValidateEd25519PrivateKeyPEM(privPEM []byte) error {
+	_, err := parseEd25519PrivateKeyPEM(privPEM)
+	return err
+}
+
 func parseEd25519PrivateKeyPEM(privPEM []byte) (ed25519.PrivateKey, error) {
 	block, _ := pem.Decode(privPEM)
 	if block == nil {

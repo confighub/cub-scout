@@ -5,7 +5,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -417,4 +419,73 @@ func loadLiveForWatchReceipt(
 		return nil, fmt.Errorf("unsupported kind %q", kind)
 	}
 	return dynClient.Resource(gvr).Namespace(namespace).Get(ctx, name, v1.GetOptions{})
+}
+
+// loadWatchSignKeyPEM reads and validates an optional Ed25519 PKCS#8 private
+// key PEM file upfront. Empty path disables signing and returns (nil, nil).
+// Key material is never logged or included in errors.
+func loadWatchSignKeyPEM(path string) ([]byte, error) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return nil, nil
+	}
+	keyBytes, err := os.ReadFile(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("invalid --sign-key %q: %w", trimmed, err)
+	}
+	if err := agent.ValidateEd25519PrivateKeyPEM(keyBytes); err != nil {
+		return nil, fmt.Errorf("invalid --sign-key %q: %w", trimmed, err)
+	}
+	return keyBytes, nil
+}
+
+// applyWatchEventWitness attaches optional targetSlug metadata and signs any
+// attached event.Receipt offline into event.SignedReceipt (signed-receipt/v1)
+// when signKeyPEM is configured. Signing failures are non-fatal and never emit
+// key material.
+func applyWatchEventWitness(
+	events []watchEvent,
+	targetSlug string,
+	signKeyPEM []byte,
+	nowFn func() time.Time,
+	warnFn func(format string, args ...interface{}),
+) []watchEvent {
+	if len(events) == 0 || (targetSlug == "" && len(signKeyPEM) == 0) {
+		return events
+	}
+	for i := range events {
+		if targetSlug != "" {
+			events[i].TargetSlug = targetSlug
+		}
+		if len(signKeyPEM) == 0 || events[i].Receipt == nil {
+			continue
+		}
+		receiptBytes, err := json.Marshal(events[i].Receipt)
+		if err != nil {
+			if warnFn != nil {
+				warnFn("receipt signing marshal for %s/%s in %s (%s) failed: %v",
+					events[i].Resource.Kind, events[i].Resource.Name, events[i].Resource.Namespace,
+					events[i].Type, err)
+			}
+			continue
+		}
+		signedAt := events[i].Timestamp
+		if signedAt.IsZero() && nowFn != nil {
+			signedAt = nowFn()
+		}
+		if signedAt.IsZero() {
+			signedAt = time.Now().UTC()
+		}
+		env, err := agent.SignReceiptAt(receiptBytes, signKeyPEM, signedAt.UTC())
+		if err != nil {
+			if warnFn != nil {
+				warnFn("receipt signing for %s/%s in %s (%s) failed: %v",
+					events[i].Resource.Kind, events[i].Resource.Name, events[i].Resource.Namespace,
+					events[i].Type, err)
+			}
+			continue
+		}
+		events[i].SignedReceipt = env
+	}
+	return events
 }

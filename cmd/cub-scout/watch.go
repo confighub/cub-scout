@@ -39,6 +39,8 @@ var (
 	watchEmitReceiptOn       string
 	watchEmitReceiptBatchCap int
 	watchWatchBacked         bool
+	watchSignKey             string
+	watchTargetSlug          string
 )
 
 type watchOptions struct {
@@ -53,12 +55,15 @@ type watchOptions struct {
 	EmitReceiptOn       string
 	EmitReceiptBatchCap int
 	WatchBacked         bool
+	SignKey             string
+	TargetSlug          string
 	CommandName         string
 }
 
 type watchEvent struct {
 	Cluster          *agent.ClusterIdentityEvidence      `json:"cluster,omitempty"`
 	ClusterCostScope string                              `json:"clusterCostScope,omitempty"`
+	TargetSlug       string                              `json:"targetSlug,omitempty"`
 	ResourceIdentity *mapResourceIdentityEvidence        `json:"resourceIdentity,omitempty"`
 	Collection       *mapsvc.OwnershipEvidenceCollection `json:"collection,omitempty"`
 	Type             string                              `json:"type"`
@@ -92,6 +97,12 @@ type watchEvent struct {
 	// collection omissions do not. Receipt-build volume is controlled by
 	// --emit-receipt-batch-cap.
 	Receipt *agent.Statement `json:"receipt,omitempty"`
+
+	// SignedReceipt is the offline-verifiable signed-receipt/v1 Ed25519
+	// envelope wrapping Receipt when --sign-key is configured alongside
+	// --emit-receipt-on. Omitted when signing is not configured or when
+	// Receipt is nil.
+	SignedReceipt *agent.SignedReceiptEnvelope `json:"signedReceipt,omitempty"`
 
 	// Answer is the additive, read-only answer envelope (#596) derived
 	// deterministically from this event's existing observation.
@@ -212,6 +223,8 @@ func init() {
 	watchCmd.Flags().BoolVar(&watchWatchBacked, "watch-backed", false, "Back inventory and the state scan's reads with Kubernetes watch informers so idle cycles read from an in-process cache instead of re-listing each interval. Long-running only. Only served types whose informer syncs are cached; on any setup failure it falls back to per-cycle polling.")
 	watchCmd.Flags().StringVar(&watchEmitReceiptOn, "emit-receipt-on", "", "Comma-separated watch event types to attach a cub-scout receipt to (e.g. 'drift.detected,ownership.changed' or 'all' for all known types). Receipt-build failures are non-fatal — the underlying event still emits but the receipt key is omitted (omitempty) and a stderr warning fires. Receipt-supported event types: drift.detected, ownership.changed, resource.discovered, scan.finding. Deletion and collection.partial do not build receipts. Per-poll cap controlled by --emit-receipt-batch-cap.")
 	watchCmd.Flags().IntVar(&watchEmitReceiptBatchCap, "emit-receipt-batch-cap", 10, "Per-poll cap on receipt-build attempts (#449 backpressure). When a single poll produces more receipt-eligible events than the cap, the first N get receipts attached and the rest emit with the receipt key omitted plus a single stderr summary line. Set to 0 to disable receipt-build entirely while keeping the flag explicit; set to a large value (e.g. 1000) to effectively disable the cap. Default 10.")
+	watchCmd.Flags().StringVar(&watchSignKey, "sign-key", "", "Path to an Ed25519 PKCS#8 private key PEM file used to sign attached event receipts offline as signed-receipt/v1")
+	watchCmd.Flags().StringVar(&watchTargetSlug, "target-slug", "", "Optional ConfigHub target slug to tag emitted events with (additive targetSlug field)")
 }
 
 func runWatch(cmd *cobra.Command, args []string) error {
@@ -231,6 +244,8 @@ func watchOptionsFromGlobals() watchOptions {
 		EmitReceiptOn:       watchEmitReceiptOn,
 		EmitReceiptBatchCap: watchEmitReceiptBatchCap,
 		WatchBacked:         watchWatchBacked,
+		SignKey:             watchSignKey,
+		TargetSlug:          watchTargetSlug,
 		CommandName:         "cub-scout watch",
 	}
 }
@@ -262,6 +277,14 @@ func runWatchWithOptions(cmd *cobra.Command, opts watchOptions) error {
 		return fmt.Errorf("--emit-receipt-batch-cap must be >= 0 (got %d)", opts.EmitReceiptBatchCap)
 	}
 	watchReceiptBatchCap = opts.EmitReceiptBatchCap
+
+	// Validate --sign-key upfront before touching kubeconfig or polling so a
+	// missing or invalid Ed25519 private key fails fast without leaking key material.
+	signKeyPEM, err := loadWatchSignKeyPEM(opts.SignKey)
+	if err != nil {
+		return err
+	}
+	targetSlug := strings.TrimSpace(opts.TargetSlug)
 
 	// Codex round-6 P2 fix (#463): emit a one-time startup warning when
 	// --emit-receipt-on includes event types that the mapping does NOT
@@ -386,6 +409,7 @@ func runWatchWithOptions(cmd *cobra.Command, opts watchOptions) error {
 		}
 		events := buildWatchEvents(prevState, curr, severityFilter, ownerFilter, watchEventNow)
 		events = attachReceiptsIfRequested(ctx, events, emitReceiptOn, dynClient, watchCycleConnected(emitReceiptOn, events), warnFn)
+		events = applyWatchEventWitness(events, targetSlug, signKeyPEM, watchEventNow, warnFn)
 		queue = appendWatchQueue(queue, events, opts.MaxQueuedEvents)
 		_, err = flushWatchQueue(ctx, sinks, queue)
 		return err
@@ -400,6 +424,7 @@ func runWatchWithOptions(cmd *cobra.Command, opts watchOptions) error {
 	// Initial inventory stays quiet, but missing coverage must be visible now.
 	if len(initial.omissions) > 0 || includeIdentity {
 		events := buildWatchEvents(initial, initial, severityFilter, ownerFilter, watchEventNow)
+		events = applyWatchEventWitness(events, targetSlug, signKeyPEM, watchEventNow, warnFn)
 		queue = appendWatchQueue(queue, events, opts.MaxQueuedEvents)
 		remaining, deliveryErr := flushWatchQueue(ctx, sinks, queue)
 		queue = remaining
@@ -426,6 +451,7 @@ func runWatchWithOptions(cmd *cobra.Command, opts watchOptions) error {
 			}
 			events := buildWatchEvents(prevState, curr, severityFilter, ownerFilter, watchEventNow)
 			events = attachReceiptsIfRequested(ctx, events, emitReceiptOn, dynClient, watchCycleConnected(emitReceiptOn, events), warnFn)
+			events = applyWatchEventWitness(events, targetSlug, signKeyPEM, watchEventNow, warnFn)
 			queue = appendWatchQueue(queue, events, opts.MaxQueuedEvents)
 			remaining, err := flushWatchQueue(ctx, sinks, queue)
 			queue = remaining
