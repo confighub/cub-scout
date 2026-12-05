@@ -28,7 +28,9 @@ hallucinating ownership or delivery state.
 | `resource` | object | Always | `{ "kind", "name", "namespace?" }` |
 | `owner` | object | Optional | `{ "type?", "name?", "evidence?" }` when ownership is observed |
 | `details` | object | Optional | Event-specific detail map (untrusted cluster strings may appear here; prefer `answer`) |
+| `targetSlug` | string | Optional | ConfigHub target slug identifying which Target emitted this event when `--target-slug` / `CUB_SCOUT_BOT_TARGET_SLUG` is configured. **Omitted** when absent |
 | `receipt` | object | Optional | In-toto `receipt/v1` statement when `--emit-receipt-on` is enabled. **Omitted** when absent (never `null`) — check key presence (`"receipt" in event`) |
+| `signedReceipt` | object | Optional | Offline-verifiable `signed-receipt/v1` Ed25519 envelope wrapping `receipt` when `--sign-key` / `CUB_SCOUT_BOT_SIGN_KEY` is configured alongside `--emit-receipt-on`. **Omitted** when absent (never `null`) |
 | `answer` | object | Always | Standard `cub-scout` read-only `answer` envelope (`<= 700` bytes serialized) |
 
 ## Standard `answer` Envelope
@@ -71,8 +73,12 @@ and agent prompts without bloating context windows.
 4. **Suggest only read-only follow-ups from `answer.next`.** Every command in
    `answer.next[].command` is a read-only `cub-scout` command generated only for
    safe Kubernetes names.
-5. **Check optional `receipt` by key presence.** `receipt` is omitted when not
-   enabled or when receipt building fails for a single event.
+5. **Check optional `receipt`, `signedReceipt`, and `targetSlug` by key presence.**
+   `receipt` is omitted when not enabled or when receipt building fails for a
+   single event. `signedReceipt` is omitted unless both `--emit-receipt-on` and
+   `--sign-key` are configured and a receipt was attached; consumers can verify
+   it offline against the witness public key (`cub-scout receipt verify --input ... --pubkey ...`).
+   `targetSlug` is omitted unless `--target-slug` is configured.
 
 ## Minimal Reference Consumer (Go)
 
@@ -80,12 +86,14 @@ External bots need no dependency on `cub-scout` internals:
 
 ```go
 type BotEvent struct {
-	Timestamp string          `json:"timestamp"`
-	Type      string          `json:"type"`
-	Severity  string          `json:"severity,omitempty"`
-	Resource  EventResource   `json:"resource"`
-	Receipt   json.RawMessage `json:"receipt,omitempty"`
-	Answer    *AnswerEnvelope `json:"answer"`
+	Timestamp     string          `json:"timestamp"`
+	Type          string          `json:"type"`
+	Severity      string          `json:"severity,omitempty"`
+	TargetSlug    string          `json:"targetSlug,omitempty"`
+	Resource      EventResource   `json:"resource"`
+	Receipt       json.RawMessage `json:"receipt,omitempty"`
+	SignedReceipt json.RawMessage `json:"signedReceipt,omitempty"`
+	Answer        *AnswerEnvelope `json:"answer"`
 }
 
 type EventResource struct {
