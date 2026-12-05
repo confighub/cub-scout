@@ -22,7 +22,7 @@ brew install confighub/tap/cub-scout
 cub-scout trace deploy/argobot -n argobot
 ```
 
-[v3.2.0 release](https://github.com/confighub/cub-scout/releases/tag/v3.2.0)
+[v3.3.0 release](https://github.com/confighub/cub-scout/releases/tag/v3.3.0)
 | [Start here](docs/getting-started/start-here.md)
 | [Agent write loop](docs/howto/agent-write-loop.md)
 | [`cub mini` contract](docs/howto/cub-mini-integration.md)
@@ -157,7 +157,7 @@ dependency. If an old cask is installed, run
 `brew uninstall --cask confighub/tap/cub-scout` first.
 
 
-Already using `cub`? Run `cub plugin install confighub/cub-scout@v3.2.0`, then
+Already using `cub`? Run `cub plugin install confighub/cub-scout@v3.3.0`, then
 `cub scout doctor`. [Installation and verified downloads](docs/getting-started/install.md)
 cover macOS, Linux, Windows, and tagged source builds.
 
@@ -243,22 +243,23 @@ Cub-scout helps users answer questions about k8s and GitOps clusters in one plac
 
 The main path starts from a **live cluster**. It works **standalone** with your current kube context, or **connected** to [ConfigHub](https://confighub.com) for governed comparison, history, import, fleet queries, and AI-friendly read-only workflows. Local repo and manifest inputs are available later for adoption, import-preview, and source-file enrichment, but they are not the first mental model.
 
-**v3.2.0 is the latest published release.** Extends the strictly read-only
-agent write loop with a real-cluster Argo Rollouts `v1.8.3` CI proof lane,
-live-cluster bounded `graph blast-radius` (CLI + MCP `graph_blast_radius` +
-`before-write --include-blast-radius`), a drop-in GitHub Actions CI promotion
-gate (`examples/ci-gates/verify-landed/`), an ops-bot consumer contract
-(`examples/bot/consumer-contract.md`), offline multi-cluster
-`cub scout receipt verify-fleet` (with a runnable 4-cluster example in
-`examples/fleet-promotion-proof/`), offline in-toto v1 attestation export
-(`cub scout receipt export-attestation`), and the `cub mini` hook contract —
-building on [v3.1.0](docs/releases/v3.1.0.md) (`before-write`, offline Ed25519
-`receipt sign`/`verify`, offline `trace --recording` + sanitized Pod/PDB
-snapshots, `watch`/`bot` `answer` envelopes, multi-arch GHCR bot kit) and
-[v3.0.0](docs/releases/v3.0.0.md) (`landed --verify-pod-images`, Flux/Argo
-CD/Helm/kro/Crossplane parity, `snapshot`, `--if-unchanged`, 99.78% smaller
-answers in [answer-sizes.md](docs/reference/answer-sizes.md)). See the
-[v3.2.0 release notes](docs/releases/v3.2.0.md) and
+**v3.3.0 is the latest published release.** Adds Flux `Kustomization` and
+`HelmRelease` inventory walking to `cub scout gitops tree` (`#856`),
+fail-closed multi-cluster fleet in-toto Statement v1 export
+(`cub scout receipt verify-fleet --export-attestation`), optional Ed25519
+`--sign-key` / `--target-slug` witness signing on `bot` and `watch`, and the
+ConfigHub `/gitops` UI witness integration proposal + offline demo
+([gitops-ui-witness-integration.md](docs/proposals/gitops-ui-witness-integration.md))
+— building on [v3.2.0](docs/releases/v3.2.0.md) (real-cluster Argo Rollouts
+`v1.8.3` CI lane, live `graph blast-radius` + MCP, CI promotion gate, ops-bot
+contract, offline `receipt verify-fleet`, `receipt export-attestation`,
+`cub mini` hook contract), [v3.1.0](docs/releases/v3.1.0.md) (`before-write`,
+offline Ed25519 `receipt sign`/`verify`, `trace --recording`, `watch`/`bot`
+`answer` envelopes), and [v3.0.0](docs/releases/v3.0.0.md) (`landed
+--verify-pod-images`, Flux/Argo CD/Helm/kro/Crossplane parity, `snapshot`,
+`--if-unchanged`, 99.78% smaller answers in
+[answer-sizes.md](docs/reference/answer-sizes.md)). See the
+[v3.3.0 release notes](docs/releases/v3.3.0.md) and
 [3.x roadmap](docs/proposals/vision-3.x.md).
 
 <details>

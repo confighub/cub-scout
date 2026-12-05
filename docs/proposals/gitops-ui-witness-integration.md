@@ -1,7 +1,7 @@
 # ConfigHub `/gitops` UI × `cub-scout` Witness Integration Proposal
 
-- **Status:** Proposal (offline witness payloads already shipped in `cub-scout` v3.2.0; connected publishing gated on upstream ConfigHub `D6` agreement)
-- **Refs:** `#600` (observed facts), `#591` (attestation / revision-claim coverage), `#597` (`ChangeWorkflow` / `ChangeOrder` prerequisites), `#889` (signed receipts)
+- **Status:** Proposal (all offline and in-cluster witness payloads shipped in `cub-scout` [v3.3.0](../releases/v3.3.0.md); connected publishing gated on upstream ConfigHub `D6` agreement)
+- **Refs:** `#600` (observed facts), `#591` (attestation / revision-claim coverage), `#597` (`ChangeWorkflow` / `ChangeOrder` prerequisites), `#889` (signed receipts), `#856` (Flux `gitops tree`)
 - **Runnable offline demo:** [`examples/gitops-ui-witness/`](../../examples/gitops-ui-witness/README.md)
 
 ---
@@ -20,7 +20,7 @@ ConfigHub's `/gitops` view (`DeliveryPage`) and `cub-scout` solve two halves of 
 
 **Why bridging them matters:** A GitOps controller reporting `Synced` / `Ready` in `Release.LiveStatus` only proves what the controller believes it applied. It does not independently prove that running Pods converged on the pinned container digest, why an `Out of sync` or `Degraded` workload drifted (human `kubectl` edit vs controller vs coding agent), what else in the namespace will block or revert a fix, or whether shadow workloads outside the 3-controller `/gitops` scope are running in the same cluster.
 
-Every witness payload referenced in this proposal is **already shipped in `cub-scout` v3.2.0** and can be generated and verified completely offline today.
+Every witness payload referenced in this proposal is **already shipped in `cub-scout` v3.3.0** — including Flux `Kustomization`/`HelmRelease` `gitops tree` walking (`#1049`), multi-cluster `receipt verify-fleet --export-attestation` (`https://confighub.com/attestations/fleet-landed/v1`, `#1047`), and optional Ed25519 `--sign-key` / `--target-slug` witness signing on `bot` and `watch` (`#1050`) — and can be generated and verified completely offline today.
 
 ---
 

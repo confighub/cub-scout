@@ -1,14 +1,15 @@
 # cub-scout 3.x Vision & Roadmap (3.0 – 3.5)
 
-**Status (2026-11-27):**
+**Status (2026-12-05):**
 
 | Milestone | Status | Release / PRs | What it delivers |
 |---|---|---|---|
 | **3.0** | **Shipped** | [v3.0.0](https://github.com/confighub/cub-scout/releases/tag/v3.0.0) (`#989`–`#1023`) | Single-cluster agent witness: `landed --verify-pod-images`, Flux/Argo CD/Helm v3/v4/kro/Crossplane parity, `snapshot` + `--recording`, writer contention & revert prediction, `--if-unchanged` ~89B delta polls, CI-enforced byte ceilings (99.78% smaller). |
 | **3.1** | **Shipped** | [v3.1.0](https://github.com/confighub/cub-scout/releases/tag/v3.1.0) (`#1025`–`#1033`) | Complete read-only agent write loop: `before-write` (CLI + MCP), offline Ed25519 `receipt keygen`/`sign`/`verify`, offline `trace --recording` + sanitized Pod/PDB snapshots, `watch`/`bot` `answer` envelopes, multi-arch GHCR bot deploy kit (`#520`), Argo Rollouts parity, offline `graph blast-radius` (82.98% smaller). |
 | **3.2** | **Shipped** | [v3.2.0](https://github.com/confighub/cub-scout/releases/tag/v3.2.0) (`#1034`–`#1041`) | Real-cluster Argo Rollouts `v1.8.3` CI lane (`rollouts-lane.sh`), live-cluster bounded `graph blast-radius` (CLI + MCP `graph_blast_radius` + `before-write --include-blast-radius`), reusable GitHub Actions CI promotion gate, ops-bot consumer contract, offline multi-cluster `receipt verify-fleet` + 4-cluster example, offline in-toto v1 `receipt export-attestation`, and `cub mini` hook contract. |
-| **3.3 – 3.4** | **Next (Ecosystem & Adoption)** | Maintainer / external | External Krew index PR + official MCP Registry submission (`server.json`), broad G5 `agent/<tool>[/<run>]` field-manager adoption across coding-agent skills, real-cluster Modelplane parity when gated, and standing 3.x release benchmarks. |
-| **3.5** | **Gated on ConfigHub `D6`** | `#600`, `G4` | Connected multi-cluster fleet promotion proof: opt-in per-cluster observed-fact / `G4` `ChangeWorkflow` attestation publishing into ConfigHub so `dev` → `staging` → `prod-east` → `prod-west` promotion gates run live without a second fleet DB. |
+| **3.3** | **Shipped** | [v3.3.0](https://github.com/confighub/cub-scout/releases/tag/v3.3.0) (`#1043`–`#1050`) | Flux `Kustomization`/`HelmRelease` inventory walking in `gitops tree` (`#856`), fail-closed multi-cluster `receipt verify-fleet --export-attestation` (`fleet-landed/v1`), signed Ed25519 `bot`/`watch` witness (`--sign-key` / `--target-slug`), ConfigHub `/gitops` UI witness integration proposal + offline demo, and refreshed Radar comparison. |
+| **3.4** | **Next (Ecosystem & Adoption)** | Maintainer / external | External Krew index PR + official MCP Registry submission (`server.json`), broad G5 `agent/<tool>[/<run>]` field-manager adoption across coding-agent skills, real-cluster Modelplane parity when gated, and published agent outcome benchmark. |
+| **3.5** | **Gated on ConfigHub `D6`** | `#600`, `G4` | Connected multi-cluster fleet promotion proof: opt-in per-cluster observed-fact / `G4` `ChangeWorkflow` attestation publishing into ConfigHub so `dev` → `staging` → `prod-east` → `prod-west` promotion gates run live on `/gitops` without a second fleet DB. |
 
 This roadmap extends [agentic GitOps observability](../reference/agentic-gitops-observability.md)
 from **single-change verification (3.0)** and the **read-only write loop &
