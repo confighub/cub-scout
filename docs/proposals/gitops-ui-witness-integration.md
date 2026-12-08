@@ -1,8 +1,30 @@
 # ConfigHub `/gitops` UI × `cub-scout` Witness Integration Proposal
 
 - **Status:** Proposal (all offline and in-cluster witness payloads shipped in `cub-scout` [v3.3.0](../releases/v3.3.0.md); connected publishing gated on upstream ConfigHub `D6` agreement)
-- **Refs:** `#600` (observed facts), `#591` (attestation / revision-claim coverage), `#597` (`ChangeWorkflow` / `ChangeOrder` prerequisites), `#889` (signed receipts), `#856` (Flux `gitops tree`)
+- **Refs:** `#1053` (`/gitops` UI incremental steps), `#600` (observed facts), `#591` (attestation / revision-claim coverage), `#597` (`ChangeWorkflow` / `ChangeOrder` prerequisites), `#889` (signed receipts), `#856` (Flux `gitops tree`)
 - **Runnable offline demo:** [`examples/gitops-ui-witness/`](../../examples/gitops-ui-witness/README.md)
+
+---
+
+## Plain-English Summary (60-second read)
+
+Right now, `hub.confighub.com/gitops` shows your GitOps trees (Argo CD, Flux Kustomization, Sveltos) and whether the controller reported **Synced / Healthy**, **Out of sync**, or **Degraded**.
+
+Four things it cannot tell you yet — that `cub-scout` ([v3.3.0](../releases/v3.3.0.md)) already knows from the cluster:
+
+1. **Did the new image actually reach running Pods?** A controller saying "Synced" does not always mean every Pod is running the new digest. `cub-scout` checks the actual running Pods directly.
+2. **Why is a card "Out of sync"?** Right now the side pane shows your intended YAML and a link to Argo/Flux. `cub-scout` tells you *who* changed it (a human `kubectl` edit vs the controller vs an agent), *which field* changed, and whether Flux `suspend` or an Argo sync window is blocking the rollout.
+3. **What else is running on that cluster?** `/gitops` currently sees Argo CD Applications, Flux Kustomizations, and Sveltos Profiles. `cub-scout` also sees Flux HelmReleases, Argo Rollouts, Helm, kro, Crossplane, and unmanaged workloads that are not in ConfigHub yet.
+4. **Did this change land across every cluster (`dev` → `staging` → `prod`)?** `cub-scout` can produce a signed proof file per cluster and check all of them together in one command.
+
+### Four small steps we can add to `/gitops` (in order of effort)
+
+1. **Copy-paste verify command in the side pane (UI-only, zero backend work):** Show a ready-to-run `cub scout` command for the selected app/target so anyone debugging a yellow/red card can check the live cluster in one command.
+2. **Show "why it's out of sync" in the side pane:** Display the 1-line summary from `cub-scout` (e.g., *"manual `kubectl` edit on `.spec.replicas`, Argo self-heal will revert"*).
+3. **Show a Pod-verified check next to controller status:** Let clusters running `cub-scout` report whether the new image actually reached running Pods — and warn if the controller says green while Pods disagree or the report is stale.
+4. **Show a fleet rollout bar across Targets:** Roll up per-cluster checks across `dev`, `staging`, and `prod` at the top of `/gitops`.
+
+Everything on the `cub-scout` side is already built and shipped in [v3.3.0](../releases/v3.3.0.md) (30-second offline demo: `./examples/gitops-ui-witness/demo.sh`). The sections below give the exact technical contracts and JSON schemas for each step.
 
 ---
 
